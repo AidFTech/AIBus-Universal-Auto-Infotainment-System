@@ -91,10 +91,6 @@ bool SerialAIBusHandler::readAIData(AIData* ai_d, const bool cache, const bool m
 //Read AIBus data.
 bool SerialAIBusHandler::readAIData(AIData* ai_d, const bool cache, const bool multiple, const bool threaded) {
 	if(!threaded) {
-		/*while(thread_locked && cache && multiple) {
-			if(main_locked)
-				break;
-		}*/
 		if(thread_locked && cache && multiple)
 			return false;
 	}
@@ -382,7 +378,7 @@ bool SerialAIBusHandler::writeAIData(AIData* ai_d, const int ack_count) {
 
 //Write AIBus data to the cache and send as a thread.
 void SerialAIBusHandler::writeToCache(AIData* ai_d, const bool acknowledge) {
-	while(thread_locked);
+	//while(thread_locked);
 	main_locked = true;
 	
 	cached_tx.push_back(*ai_d);
@@ -393,11 +389,6 @@ void SerialAIBusHandler::writeToCache(AIData* ai_d, const bool acknowledge) {
 		cached_ack.push_back(false);
 
 	main_locked = false;
-
-	if(!cache_thread_enabled) {
-		cache_thread_enabled = true;
-		pthread_create(&cache_thread, NULL, flushCacheThread, (void*)this);
-	}
 }
 
 //Write AIBus data to the serial port.
@@ -718,9 +709,9 @@ bool SerialAIBusHandler::awaitAcknowledgement(AIData* ai_d, const int ack_count)
 	return acknowledge;
 }
 
-//Get whether the cache thread is enabled.
-bool SerialAIBusHandler::getCacheEnabled() {
-	return this->cache_thread_enabled;
+//Get whether the TX cache contains data.
+bool SerialAIBusHandler::getCacheDataPresent() {
+	return !this->cached_tx.empty();
 }
 
 //Get the number of available bytes.
@@ -785,7 +776,6 @@ void SerialAIBusHandler::cacheMessage(AIData* ai_msg) {
 
 //Send all cached messages. Return whether successful.
 bool SerialAIBusHandler::flushCached() {
-	cache_thread_enabled = true;
 	int l = cached_tx.size();
 	unsigned long cache_timer = *timer;
 
@@ -799,11 +789,12 @@ bool SerialAIBusHandler::flushCached() {
 
 	bool ack = true;
 
-	while(main_locked);
+	if(main_locked)
+		return false;
 
 	thread_locked = true;
 
-	while(this->cached_tx.size() > 0 && this->cached_ack.size() > 0) {
+	if(this->cached_tx.size() > 0 && this->cached_ack.size() > 0 && !main_locked) {
 		ack &= writeAIBusToSerial(&this->cached_tx.at(0), cached_ack.at(0) ? MAX_REPEAT : 0);
 
 		cached_tx.erase(cached_tx.begin());
@@ -811,7 +802,6 @@ bool SerialAIBusHandler::flushCached() {
 	}
 	thread_locked = false;
 
-	cache_thread_enabled = false;
 	return ack;
 }
 

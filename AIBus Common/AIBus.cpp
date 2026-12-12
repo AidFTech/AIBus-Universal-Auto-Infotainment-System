@@ -4,14 +4,14 @@ AIData::AIData() : AIData(0, 0, 0) {
 
 }
 
-AIData::AIData(uint16_t newl, const uint8_t sender, const uint8_t receiver) {
+AIData::AIData(unsigned int newl, const uint8_t sender, const uint8_t receiver) {
 	this->l = newl;
 	this->data = new uint8_t[newl];
 	this->sender = sender;
 	this->receiver = receiver;
 }
 
-AIData::AIData(uint16_t newl, const uint8_t sender, const uint8_t receiver, uint8_t* data) : AIData(newl, sender, receiver) {
+AIData::AIData(unsigned int newl, const uint8_t sender, const uint8_t receiver, uint8_t* data) : AIData(newl, sender, receiver) {
 	for(int i=0;i<newl;i+=1)
 		this->data[i] = data[i];
 }
@@ -22,7 +22,7 @@ AIData::AIData(const AIData &copy) {
 	this->sender = copy.sender;
 	this->receiver = copy.receiver;
 	
-	for(uint16_t i = 0;i<this->l;i+=1)
+	for(unsigned int i = 0;i<this->l;i+=1)
 		this->data[i] = copy.data[i];
 }
 
@@ -48,7 +48,7 @@ AIData& AIData::operator=(const AIData &copy) {
 	return *this;
 };
 
-void AIData::refreshAIData(uint16_t newl, const uint8_t sender, const uint8_t receiver) {
+void AIData::refreshAIData(unsigned int newl, const uint8_t sender, const uint8_t receiver) {
 	this->l = newl;
 	delete[] this->data;
 	
@@ -65,7 +65,7 @@ void AIData::refreshAIData(AIData newd) {
 }
 
 void AIData::refreshAIData(uint8_t* data) {
-	for(int i=0;i<this->l;i+=1)
+	for(unsigned int i=0;i<this->l;i+=1)
 		this->data[i] = data[i];
 }
 
@@ -75,7 +75,7 @@ uint8_t AIData::getChecksum() {
 	checksum ^= this->l+2;
 	checksum ^= this->receiver;
 
-	for(int i=0;i<this->l;i+=1)
+	for(unsigned int i=0;i<this->l;i+=1)
 		checksum ^= this->data[i];
 	
 	return checksum;
@@ -85,12 +85,12 @@ void AIData::getBytes(uint8_t* b) {
 	b[0] = this->sender;
 	b[1] = this->l + 2;
 	b[2] = this->receiver;
-	for(int i=0;i<this->l;i+=1)
+	for(unsigned int i=0;i<this->l;i+=1)
 		b[i+3] = this->data[i];
 	b[this->l+3] = this->getChecksum();
 }
 
-bool checkValidity(uint8_t* b, const uint8_t l) {
+bool checkValidity(uint8_t* b, const unsigned int l) {
 	if(l<4)
 		return false;
 	if(b[1] != l-2)
@@ -98,7 +98,7 @@ bool checkValidity(uint8_t* b, const uint8_t l) {
 
 	uint16_t checksum = 0;
 	
-	for(int i=0;i<l-1;i+=1) {
+	for(unsigned int i=0;i<l-1;i+=1) {
 		checksum ^= b[i];
 	}
 
@@ -120,7 +120,14 @@ uint8_t getChecksum(AIData*ai_b) {
 }
 
 void bytesToAIData(AIData* ai_b, uint8_t* b) {
-	ai_b->l = b[1] - 2;
+	bytesToAIData(ai_b, b, b[1] + 2);
+}
+
+void bytesToAIData(AIData* ai_b, uint8_t* b, const int l) {
+	if(l < 4)
+		return;
+
+	ai_b->l = l - 4;
 
 	delete[] ai_b->data;
 	ai_b->data = new uint8_t[ai_b->l];

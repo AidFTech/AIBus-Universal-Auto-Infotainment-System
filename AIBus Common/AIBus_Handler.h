@@ -60,6 +60,8 @@ public:
 	virtual void sendAcknowledgement(const uint8_t sender, const uint8_t receiver);
 	virtual void flush();
 
+	virtual bool getCacheFull();
+
 	#ifndef AIBUS_HANDLER_COMPACT
 	void setAckCache(const int limit, const bool auto_off = true);
 	void disableAckCache();

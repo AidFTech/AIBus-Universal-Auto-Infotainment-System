@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <elapsedMillis.h>
+#include <SPI.h>
 
 #include "AIBus.h"
 #include "En_IEBus_Handler.h"
@@ -105,9 +106,9 @@ public:
 private:
 	ParameterList parameters;
 
-	EnAIBusHandler ai_handler = EnAIBusHandler(&AISerial, AI_RX, 8, EN_AI_CACHE_SIZE, 0);
+	EnAIBusHandler ai_handler = EnAIBusHandler(&AISerial, AI_RX, 8, EN_AI_CACHE_SIZE);
 	#ifdef HW_IEBUS
-	EnIEBusHandler ie_handler = EnIEBusHandler(&IESerial, IEBUS_ACTIVE);
+	EnIEBusHandler ie_handler = EnIEBusHandler(&IESerial, IEBUS_ACTIVE, PIN_PC1);
 	#else
 	EnIEBusHandler ie_handler = EnIEBusHandler(IEBUS_RX, IEBUS_TX);
 	#endif
@@ -124,10 +125,19 @@ private:
 	elapsedMillis door_timer;
 	bool door_timer_enabled = false;
 
+	elapsedMillis init_timer;
+	bool init_timer_enabled = false;
+
 	bool keyed_on = false; //True if the key has been on at any time during this power cycle.
+
+	void startMenu(const bool audio, const uint8_t id, const uint8_t count, const uint8_t rows, const bool loop, String title);
+
+	void createSecretMenu();
+	void createGATestMenu();
 	
 	void interpretIEData(IE_Message ie_msg);
 	void sendIMIDRequest();
+	void debugPowerOff();
 	void powerOff();
 };
 

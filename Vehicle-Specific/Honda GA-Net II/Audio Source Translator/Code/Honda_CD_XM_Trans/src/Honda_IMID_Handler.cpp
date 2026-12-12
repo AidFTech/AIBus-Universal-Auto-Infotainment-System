@@ -22,6 +22,13 @@ HondaIMIDHandler::HondaIMIDHandler(EnIEBusHandler* ie_driver, AIBusHandler* ai_d
 	default:
 		break;
 	}
+
+	bars = 0;
+	bat = 0;
+
+	#ifdef HW_IEBUS
+	cd_text_cache_vec.setStorage(cd_text_cache);
+	#endif
 }
 
 void HondaIMIDHandler::loop() {
@@ -61,6 +68,21 @@ void HondaIMIDHandler::loop() {
 
 		imid_change_timer = 0;
 	}
+
+	if(parameter_list->power_on && contact_timer_enable && contact_timer > 400) {
+		setPhoneNumberAndName(phone_number, contact_name);
+		contact_timer_enable = false;
+	}
+
+	#ifdef HW_IEBUS
+	if(!cd_text_cache_vec.empty() && last_cd_text_timer >= CD_TEXT_TIMER) {
+		for(auto tx: cd_text_cache_vec) {
+			ie_driver->sendMessage(&tx, true, true);
+		}
+
+		cd_text_cache_vec.clear();
+	}
+	#endif
 }
 
 void HondaIMIDHandler::interpretIMIDMessage(IE_Message* the_message) {
@@ -75,7 +97,9 @@ void HondaIMIDHandler::interpretIMIDMessage(IE_Message* the_message) {
 	if(the_message->l == 4) { //Handshake message.
 		if(the_message->data[0] == 0x1 && the_message->data[1] == 0x1) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(IE_ID_IMID);
+			#endif
 
 			ie_driver->addID(ID_IMID_SCR);
 
@@ -92,7 +116,9 @@ void HondaIMIDHandler::interpretIMIDMessage(IE_Message* the_message) {
 			}
 		} else if(the_message->data[0] == 0x5 && the_message->data[2] == 0x3) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(IE_ID_IMID);
+			#endif
 			
 			delay(2);
 			
@@ -122,7 +148,9 @@ void HondaIMIDHandler::interpretIMIDMessage(IE_Message* the_message) {
 		} 
 	} else if(the_message->l >= 7 && the_message->data[0] == 0x22 && the_message->data[1] == 0x11) { //Steering wheel button.
 		ack = false;
+		#ifndef HW_IEBUS
 		sendIEAckMessage(IE_ID_IMID);
+		#endif
 		
 		const uint8_t ctrl = the_message->data[5];
 
@@ -186,8 +214,10 @@ void HondaIMIDHandler::interpretIMIDMessage(IE_Message* the_message) {
 		button_held = ctrl;
 	}
 
+	#ifndef HW_IEBUS
 	if(ack)
 		sendIEAckMessage(IE_ID_IMID);
+	#endif
 }
 
 void HondaIMIDHandler::readAIBusMessage(AIData* the_message) {
@@ -479,22 +509,30 @@ void HondaIMIDHandler::readAIBusMessage(AIData* the_message) {
 			imid_change_timer = 0;
 			ai_cache_vec.push_back(*the_message);
 		}
-	} else if((the_message->sender == ID_PHONE || the_message->sender == ID_ANDROID_AUTO) && the_message->l >= 5 && the_message->data[0] == 0x3B) { //Bluetooth timer.
+	} else if((the_message->sender == ID_PHONE || the_message->sender == ID_ANDROID_AUTO) && the_message->l >= 1 && the_message->data[0] == 0x3B) { //Bluetooth timer.
 		if(imid_next_source >= 0) {
 			ai_cache_vec.push_back(*the_message);
 			imid_change_timer = 0;
 			return;
 		}
 		
-		long time = 0;
+		unsigned long time = 0;
 		for(int i=1;i<the_message->l;i+=1) {
 			time <<= 8;
 			time |= the_message->data[i];
 		}
 
-		if(!setBTTimer(time)) {
-			ai_cache_vec.push_back(*the_message);
-			imid_change_timer = 0;
+		if(parameter_list->phone_state == PHONE_STATE_END || the_message->sender != ID_PHONE) {
+			if(!setBTTimer(time)) {
+				ai_cache_vec.push_back(*the_message);
+				imid_change_timer = 0;
+			}
+		} else {
+			phone_timer = time&0xFFFF;
+			if(!setPhoneTimer(getHondaState(parameter_list->phone_state))) {
+				ai_cache_vec.push_back(*the_message);
+				imid_change_timer = 0;
+			}
 		}
 	} else if(the_message->sender == ID_PHONE && the_message->l >= 3 && the_message->data[0] == 0x23 && (the_message->data[1]&0xF0) == 0x60) { //Bluetooth text message.	
 		if(imid_next_source >= 0) {
@@ -581,6 +619,45 @@ void HondaIMIDHandler::readAIBusMessage(AIData* the_message) {
 		} else {
 			
 		}
+	} else if(the_message->sender == ID_PHONE && the_message->l >= 3 && the_message->data[0] == 0x21 && the_message->data[1] == 0x40) { //Phone status change.
+		const uint8_t state = the_message->data[2], last_state = parameter_list->phone_state;
+		parameter_list->phone_state = (phone_state_t)state;
+
+		if(state != last_state) {
+			const bool phone_src = (this->imid_mode&0xFF) == ID_PHONE || (this->imid_mode&0xFF) == ID_ANDROID_AUTO || (this->imid_mode&0xFF) == 0x23;
+			const uint8_t source = state != PHONE_STATE_END && !phone_src ? this->imid_mode&0xFF : 0;
+
+			setIMIDSource(source, this->imid_mode>>8, true);
+			const uint8_t honda_state = getHondaState(parameter_list->phone_state);
+			phone_timer = 0;
+
+			setPhoneTimer(honda_state);
+			if(parameter_list->phone_state == PHONE_STATE_ACTIVE || parameter_list->phone_state == PHONE_STATE_INCOMING) {
+				contact_timer_enable = true;
+				contact_timer = 0;
+			} else if(parameter_list->phone_state == PHONE_STATE_END) {
+				phone_number = "";
+				contact_name = "";
+			}
+		}
+	} else if(the_message->sender == ID_PHONE && the_message->l >= 3 && the_message->data[0] == 0x21 && (the_message->data[1] == 0x11 || the_message->data[1] == 0x1) && (the_message->data[2] == 0x3 || the_message->data[2] == 0x4)) { //Contact name or number.
+		String info = "";
+		for(int i=3;i<the_message->l;i+=1)
+			info += char(the_message->data[i]);
+
+		bool change = false;
+		if(the_message->data[2] == 0x3) { //Phone number.
+			phone_number = info;
+			change = true;
+		} else if(the_message->data[2] == 0x4) {
+			contact_name = info;
+			change = true;
+		}
+
+		if(change && (parameter_list->phone_state == PHONE_STATE_ACTIVE || parameter_list->phone_state == PHONE_STATE_INCOMING)) {
+			contact_timer = 0;
+			contact_timer_enable = true;
+		}
 	} else if(the_message->sender == ID_NAV_COMPUTER && the_message->l >= 2 && the_message->data[0] == 0x2B) { //Menu message.
 		const uint8_t operation = the_message->data[1];
 
@@ -615,7 +692,7 @@ void HondaIMIDHandler::readAIBusMessage(AIData* the_message) {
 				if(operation == 0x55) { //Display the menu.
 
 				} else {
-					const MenuList secret_menu = getMenu(MENU_INDEX_SECRET, parameter_list->locale);
+					const MenuList secret_menu = getMenu(MENU_INDEX_SECRET_IMID, parameter_list->locale);
 					const String menu_name = secret_menu.title;
 					
 					uint8_t response_data[] = {0x2B, operation};
@@ -904,7 +981,7 @@ bool HondaIMIDHandler::setIMIDSource(const uint8_t source, const uint8_t subsour
 
 	if(source == 0) {
 		uint8_t source_data[] = {0x0, 0x1};
-		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data));
+		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data), parameter_list->phone_state != PHONE_STATE_END);
 		#ifndef HW_IEBUS
 		if(!getIEAckMessage(device_ie_id)) {
 			IE_Message function_message = getFunctionMessage(new_source, IE_ID_IMID, source_data, sizeof(source_data));
@@ -928,7 +1005,7 @@ bool HondaIMIDHandler::setIMIDSource(const uint8_t source, const uint8_t subsour
 				source_data[2] = 0x0;
 		}
 
-		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data));
+		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data), parameter_list->phone_state != PHONE_STATE_END);
 		#ifndef HW_IEBUS
 		if(!getIEAckMessage(device_ie_id)) {
 			IE_Message function_message = getFunctionMessage(new_source, IE_ID_IMID, source_data, sizeof(source_data));
@@ -940,7 +1017,7 @@ bool HondaIMIDHandler::setIMIDSource(const uint8_t source, const uint8_t subsour
 		bool set = true;
 		
 		uint8_t source_data[] = {source, 0x0};
-		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data));
+		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data), parameter_list->phone_state != PHONE_STATE_END);
 		#ifndef HW_IEBUS
 		if(!getIEAckMessage(device_ie_id)) {
 			IE_Message function_message = getFunctionMessage(new_source, IE_ID_IMID, source_data, sizeof(source_data));
@@ -993,7 +1070,7 @@ bool HondaIMIDHandler::setIMIDSource(const uint8_t source, const uint8_t subsour
 		return set;
 	} else if(source == ID_XM) {
 		uint8_t source_data[] = {0x19, 0x0, uint8_t(subsource + 1)};
-		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data));
+		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data), parameter_list->phone_state != PHONE_STATE_END);
 		#ifndef HW_IEBUS
 		if(!getIEAckMessage(device_ie_id)) {
 			IE_Message function_message = getFunctionMessage(new_source, IE_ID_IMID, source_data, sizeof(source_data));
@@ -1015,7 +1092,7 @@ bool HondaIMIDHandler::setIMIDSource(const uint8_t source, const uint8_t subsour
 		bool set = true;
 		
 		uint8_t source_data[] = {0x23, 0x0, 0x0};
-		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data));
+		sendFunctionMessage(ie_driver, new_source, IE_ID_IMID, source_data, sizeof(source_data), parameter_list->phone_state != PHONE_STATE_END);
 		#ifndef HW_IEBUS
 		if(!getIEAckMessage(device_ie_id)) {
 			IE_Message function_message = getFunctionMessage(new_source, IE_ID_IMID, source_data, sizeof(source_data));
@@ -1286,6 +1363,153 @@ bool HondaIMIDHandler::setBTTimer(const long time) {
 	#else
 	return true;
 	#endif
+}
+
+//Set the phone state timer.
+bool HondaIMIDHandler::setPhoneTimer(const uint8_t state) {
+	if(!source_established)
+		return true;
+
+	const int sec = getBCDFromByte(phone_timer%60), min = getBCDFromByte(phone_timer/60);
+
+	uint8_t timer_data[] = {0x62, 0xF, 0x11, 0x0, state, 0x0, 0x0, (this->bars<<4) | (this->bat), 0x0, 0x0, 0x0, 0x0};
+
+	timer_data[11] = uint8_t(sec&0xFF);
+	timer_data[10] = uint8_t(min&0xFF);
+
+	IE_Message phone_msg(sizeof(timer_data), IE_ID_RADIO, IE_ID_IMID, 0xF, true);
+	phone_msg.refreshIEData(timer_data);
+
+	ie_driver->sendMessage(&phone_msg, true, true);
+	#ifndef HW_IEBUS
+	const bool set = getIEAckMessage(&phone_msg, device_ie_id);
+	
+	if(set)
+		imid_change_timer = 0;
+
+	return set;
+	#else
+	return true;
+	#endif
+}
+
+//Set the phone number and contact name displayed on the screen.
+bool HondaIMIDHandler::setPhoneNumberAndName(const String number, String contact_name) {
+	uint8_t num[number.length()/2 + number.length()%2];
+	uint8_t digit = 0xFF;
+
+	for(int i=0;i<number.length();i+=1) {
+		uint8_t new_digit = 0xF;
+		if(isDigit(number[i]))
+			new_digit = String(number[i]).toInt()&0xFF;
+		else {
+			switch(number[i]) {
+			case '+':
+				new_digit = 0xE;
+				break;
+			case '*': //TODO: This is a total guess.
+				new_digit = 0xA;
+				break;
+			case '#':
+				new_digit = 0xB;
+				break;
+			}
+
+			if(new_digit >= 0xF)
+				continue;
+		}
+
+		if(i%2 == 0) {
+			digit &= 0xF;
+			digit |= (new_digit << 4);
+
+			if(i >= number.length() - 1) {
+				num[i/2] = digit;
+				digit = 0xFF;
+			}
+		} else {
+			digit &= 0xF0;
+			digit |= new_digit;
+
+			num[i/2] = digit;
+			digit = 0xFF;
+		}
+	}
+
+	uint8_t number_data[] = {0x62, 0xF, 0x11, 0x0, getHondaState(parameter_list->phone_state), 0x39, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+	for(int i=0;i<sizeof(num) && i+6 < sizeof(number_data); i+=1)
+		number_data[i+6] = num[i];
+
+	IE_Message number_msg(sizeof(number_data), IE_ID_RADIO, IE_ID_IMID, 0xF, true);
+	number_msg.refreshIEData(number_data);
+
+	ie_driver->sendMessage(&number_msg, true, true);
+	#ifndef HW_IEBUS
+	bool set = getIEAckMessage(&number_msg, device_ie_id);
+	
+	if(set)
+		imid_change_timer = 0;
+	else
+		return false;
+	#endif
+
+	const uint8_t contact_byte1 = contact_name.length() > 0 ? 0x7 : 0xFF, contact_byte2 = contact_name.length() > 0 ? 0x6 : 0x16;
+
+	uint8_t contact_data1[] = {0x62, 0xF, 0x11, 0x0, getHondaState(parameter_list->phone_state), 0x38, contact_byte1, contact_byte2, 0x1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+	
+	unsigned int end = contact_name.length();
+	for(int i=0;i<contact_name.length() && i+9<sizeof(contact_data1);i+=1) {
+		contact_data1[i+9] = uint8_t(contact_name[i]);
+		end = i+1;
+	}
+
+	contact_name = contact_name.substring(end);
+
+	uint8_t contact_data2[] = {0x62, 0xF, 0x11, 0x0, getHondaState(parameter_list->phone_state), 0x38, contact_byte1, contact_byte2, 0x11, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+	for(int i=0;i<contact_name.length() && i+9<sizeof(contact_data2);i+=1)
+		contact_data2[i+9] = uint8_t(contact_name[i]);
+
+	IE_Message contact_msg1(sizeof(contact_data1), IE_ID_RADIO, IE_ID_IMID, 0xF, true);
+	contact_msg1.refreshIEData(contact_data1);
+	IE_Message contact_msg2(sizeof(contact_data2), IE_ID_RADIO, IE_ID_IMID, 0xF, true);
+	contact_msg2.refreshIEData(contact_data2);
+
+	ie_driver->sendMessage(&contact_msg1, true, true);
+	#ifndef HW_IEBUS
+	set = getIEAckMessage(&contact_msg1, device_ie_id);
+	
+	if(set)
+		imid_change_timer = 0;
+	else
+		return false;
+	#endif
+
+	ie_driver->sendMessage(&contact_msg2, true, true);
+	
+	#ifndef HW_IEBUS
+	set = getIEAckMessage(&contact_msg1, device_ie_id);
+	
+	if(set)
+		imid_change_timer = 0;
+	else
+		return false;
+	#else
+	return true;
+	#endif
+}
+
+//Get the Honda-formatted phone state.
+uint8_t HondaIMIDHandler::getHondaState(const phone_state_t state) {
+	if(state != PHONE_STATE_END) {
+		switch(state) {
+		case PHONE_STATE_DIAL:
+			return 3;
+		case PHONE_STATE_INCOMING:
+			return 2;
+		default:
+			return 4;
+		}
+	} else return 0;
 }
 
 //Set a BTA text field.
@@ -1881,20 +2105,32 @@ bool HondaIMIDHandler::writeIMIDCDCTextMessage(const uint8_t position, String te
 	IE_Message text_msg2(sizeof(text_data2), IE_ID_RADIO, IE_ID_IMID, 0xF, true);
 	text_msg2.refreshIEData(text_data2);
 
-	ie_driver->sendMessage(&text_msg1, true, true);
-	#ifndef HW_IEBUS
-	if(!getIEAckMessage(&text_msg1, device_ie_id)) {
-		imid_change_timer = 0;
-		return false;
-	}
+	#ifdef HW_IEBUS
+	if(last_cd_text_timer >= CD_TEXT_TIMER) {
 	#endif
+		ie_driver->sendMessage(&text_msg1, true, true);
+		#ifndef HW_IEBUS
+		if(!getIEAckMessage(&text_msg1, device_ie_id)) {
+			imid_change_timer = 0;
+			return false;
+		}
 
-	delay(10);
-	
-	imid_change_timer = 0;
-	ie_driver->sendMessage(&text_msg2, true, true);
-	#ifndef HW_IEBUS
-	return getIEAckMessage(&text_msg2, device_ie_id);
+		delay(10);
+		#endif
+		
+		imid_change_timer = 0;
+		ie_driver->sendMessage(&text_msg2, true, true);
+		#ifndef HW_IEBUS
+		return getIEAckMessage(&text_msg2, device_ie_id);
+		#else
+		return true;
+		#endif
+	#ifdef HW_IEBUS
+	} else {
+		cd_text_cache_vec.push_back(text_msg1);
+		cd_text_cache_vec.push_back(text_msg2);
+		return true;
+	}
 	#endif
 }
 
@@ -1918,6 +2154,18 @@ bool HondaIMIDHandler::clearIMIDCDText() {
 	return set;
 }
 
+#ifdef HW_IEBUS
+//Reset the timer for CD text.
+void HondaIMIDHandler::resetCDTextTimer() {
+	last_cd_text_timer = 0;
+}
+
+//Return whether the last CD text send was over 500msec ago.
+bool HondaIMIDHandler::getCDTextTimerInRange() {
+	return last_cd_text_timer >= CD_TEXT_TIMER;
+}
+#endif
+
 //Get the current IMID mode.
 uint16_t HondaIMIDHandler::getMode() {
 	return this->imid_mode;
@@ -1935,7 +2183,6 @@ void HondaIMIDHandler::sendSourceRequest(const uint8_t source) {
 //Create the IMID settings menu.
 void HondaIMIDHandler::createIMIDSettingsMenu() {
 	const MenuList settings_menu = getMenu(MENU_INDEX_IMID_SETTINGS, parameter_list->locale);
-
 	startSettingsMenu(settings_menu.size(), settings_menu.size(), false, settings_menu.title);
 
 	elapsedMillis cancel_wait;

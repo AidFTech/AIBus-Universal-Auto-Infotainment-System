@@ -40,6 +40,10 @@ pub struct Context {
 
 	//Vehicle:
 	pub speed_e3: i32, //The vehicle speed times 1000.
+	pub make: String,
+	pub model: String,
+	pub year: String,
+	pub vin: String,
 
 	//IMID Parameters:
 	pub imid_row_count: u8,
@@ -72,6 +76,10 @@ pub struct Context {
 
 	//Debug:
 	pub debug: String,
+
+	//Bluetooth:
+	pub mac_list: Vec<[u8; MAC_ADDR_LEN]>,
+	pub phone_mac: Option<[u8; MAC_ADDR_LEN]>,
 }
 
 impl Context {
@@ -111,6 +119,11 @@ impl Context {
 			longitude: 0.0,
 			altitude: 0,
 			speed_e3: 0,
+
+			make: "".to_string(),
+			model: "".to_string(),
+			year: "".to_string(),
+			vin: "".to_string(),
 			
 			imid_row_count: 0,
 			imid_text_len: 0,
@@ -134,6 +147,9 @@ impl Context {
 			imid_connected: false,
 
 			debug: "".to_string(),
+
+			mac_list: Vec::new(),
+			phone_mac: None,
 		};
 	}
 }

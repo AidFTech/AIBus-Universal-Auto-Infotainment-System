@@ -14,10 +14,23 @@
 #define MENU_IMID 0x11
 #define MENU_IMID_CHARACTER 0x12
 
+#define MENU_SECRET 0x80
+#define MENU_SECRET_DEBUG 0x81
+
 #define SCREEN_REQUEST_TIMER 5000
 #define RADIO_PING_WAIT 7500
 
 #define LAST_IEBUS_WAIT 500
+
+enum phone_state_t : uint8_t {
+	PHONE_STATE_END = 0,
+	PHONE_STATE_ACTIVE,
+	PHONE_STATE_HOLD,
+	PHONE_STATE_DIAL,
+	PHONE_STATE_RING,
+	PHONE_STATE_INCOMING,
+	PHONE_STATE_WAITING,
+};
 
 struct ParameterList {
 	bool power_on = false;
@@ -51,6 +64,10 @@ struct ParameterList {
 	elapsedMillis *screen_request_timer;
 
 	bool has_dimensions = false;
+
+	phone_state_t phone_state = PHONE_STATE_END;
+
+	uint8_t secret_setting_id = 0x6;
 	
 	elapsedMillis last_iebus_msg = 0;
 	IE_Message ie_cache[16];

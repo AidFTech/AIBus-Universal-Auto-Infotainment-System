@@ -1,10 +1,13 @@
 #include "Settings_Secret_Window.h"
 
-Settings_Secret_Window::Settings_Secret_Window(AttributeList* attribute_list) : Settings_Window(attribute_list, attribute_list->ping_device_list.size() + 1, getMenuTitle(MENU_INDEX_SETTINGS_SECRET, attribute_list->locale), NEXT_WINDOW_SETTINGS_MAIN) {
-	MenuList menu_list = getMenu(MENU_INDEX_SETTINGS_SECRET, attribute_list->locale);
+Settings_Secret_Window::Settings_Secret_Window(AttributeList* attribute_list) : Settings_Window(attribute_list, attribute_list->ping_device_list.size() + 2, getMenuTitle(MENU_INDEX_SETTINGS_SECRET, attribute_list->locale), NEXT_WINDOW_SETTINGS_MAIN) {
+	const MenuList menu_list = getMenu(MENU_INDEX_SETTINGS_SECRET, attribute_list->locale);
 
 	for(int i=0;i<menu_list.size();i+=1) {
-		this->settings_menu->setItem(menu_list[i], i);
+		if(menu_list.getGlobalIndex(i) == MENU_INDEX_SETTINGS_SECRET_DEBUG)
+			this->settings_menu->setItem(string(attribute_list->debug ? "#RON " : "#ROF ") + menu_list[i], i);
+		else
+			this->settings_menu->setItem(menu_list[i], i);
 	}
 
 	this->settings_menu->setSelected(1);
@@ -115,9 +118,16 @@ void Settings_Secret_Window::handleEnterButton() {
 	if(selected < 0)
 		return;
 
-	MenuList main_menu = getMenu(MENU_INDEX_SETTINGS_SECRET, attribute_list->locale);
+	const MenuList main_menu = getMenu(MENU_INDEX_SETTINGS_SECRET, attribute_list->locale);
 
-	if(selected - main_menu.size() < setting_id.size()) {
+	if(selected < main_menu.size()) {
+		switch(main_menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_SETTINGS_SECRET_DEBUG:
+			attribute_list->debug = !attribute_list->debug;
+			settings_menu->setItem(string(attribute_list->debug ? "#RON " : "#ROF ") + main_menu[selected], selected);
+			break;
+		}
+	} else if(selected - main_menu.size() < setting_id.size()) {
 		const uint8_t device_id = setting_id.at(selected - main_menu.size());
 		bool found = false;
 

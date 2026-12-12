@@ -95,6 +95,9 @@ private:
 	elapsedMillis door_timer;
 	bool door_timer_enabled = false;
 
+	elapsedMillis init_timer;
+	bool init_timer_enabled = false;
+
 	bool key_on = false; //True if the key has been in the "on" position any time during this power cycle.
 	bool audio_on = false; //True if the audio light is on.
 	

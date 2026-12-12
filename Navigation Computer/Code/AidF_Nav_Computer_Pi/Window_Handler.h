@@ -1,5 +1,6 @@
 #include <SDL2/SDL.h>
 #include <string>
+#include <sstream>
 
 #include "Background/Nav_Background.h"
 #include "AidF_Color_Profile.h"
@@ -35,6 +36,8 @@
 #define CLOCK_HEIGHT 40
 #define CLOCK_SPACING 25
 
+using namespace std;
+
 class Window_Handler {
 public:
 	Window_Handler(SDL_Renderer* renderer, Background* br, const uint16_t lw, const uint16_t lh, AidFColorProfile* active_profile, SerialAIBusHandler* aibus_handler);
@@ -67,7 +70,7 @@ public:
 
 	void setActiveWindow(NavWindow* new_window, const bool delete_last);
 
-	void checkNextWindow(NavWindow* misc_window, NavWindow* audio_window, NavWindow* phone_window, NavWindow* main_window);
+	void checkNextWindow(NavWindow* audio_window, NavWindow* phone_window, NavWindow* main_window);
 private:
 
 	bool delete_last = true, delete_active = true;
@@ -83,7 +86,7 @@ private:
 
 	std::string audio_text = "";
 	
-	NavWindow* active_window, *last_window;
+	NavWindow* active_window = nullptr, *last_window = nullptr;
 	AttributeList attribute_list;
 	InfoParameters vehicle_info_paramters;
 	NavParameters nav_parameters;

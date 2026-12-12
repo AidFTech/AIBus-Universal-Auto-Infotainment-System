@@ -24,8 +24,11 @@ void HondaCDHandler::loop() {
 				function_timer = FUNCTION_CHANGE_TIMER - 10;
 			} else {
 				imid_handler->setIMIDSource(ID_CDC, 0);
-				if(!imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status)))
+				if(!imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status))) {
+					#ifndef HW_IEBUS
 					imid_cmd |= COMMAND_WRITE_IMID_TRACK_MSG;
+					#endif
+				}
 			}
 		}
 		setting_changed = true;
@@ -45,12 +48,21 @@ void HondaCDHandler::loop() {
 			second_timer = 0;
 			#ifndef HW_IEBUS
 			this->listenForIEBus(450, false);
-			#endif
 
 			if(text_timer >= TEXT_REFRESH_TIMER/2)
 				text_timer = 0;
+			#endif
 		}
 
+		#ifdef HW_IEBUS
+		if(imid_handler->getCDTextTimerInRange() && second_sent && text_request_timer > (text_mode == TEXT_MODE_MP3 ? MP3_REQUEST_TIMER : TEXT_REQUEST_TIMER) && 
+			(text_mode == TEXT_MODE_WITH_TEXT && (strlen(song_title) <= 0 || strlen(artist) <= 0 || strlen(album) <= 0)) ||
+			(text_mode == TEXT_MODE_MP3 && (strlen(song_title) <= 0 || strlen(artist) <= 0 || strlen(album) <= 0 || strlen(folder) < 0 || strlen(filename) < 0))) {
+			
+			text_request_timer = 0;
+			sendTextRequest();
+		}
+		#else
 		if(text_timer_enabled && text_timer >= TEXT_REFRESH_TIMER) {
 			text_timer_enabled = false;
 
@@ -122,6 +134,7 @@ void HondaCDHandler::loop() {
 			text_request_timer = 0;
 			sendTextRequest();
 		}
+		#endif
 
 		if(display_timer_enabled && display_timer >= DISPLAY_INFO_TIMER) {
 			display_timer_enabled = false;
@@ -136,7 +149,11 @@ void HondaCDHandler::loop() {
 		else if(scroll_state <= 0)
 			scroll_limit =  SCROLL_TIMER_0;
 
+		#ifdef HW_IEBUS
+		if(display_parameter != TEXT_NONE && !display_timer_enabled && scroll_timer >= scroll_limit) {
+		#else
 		if(display_parameter != TEXT_NONE && !text_timer_enabled && !display_timer_enabled && scroll_timer >= scroll_limit) {
+		#endif
 			scroll_timer = 0;
 			scroll_state += 1;
 			sendIMIDInfoMessage(false);
@@ -150,6 +167,13 @@ void HondaCDHandler::loop() {
 			}
 			sendCDIMIDTrackandTimeMessage();
 
+			#ifdef HW_IEBUS
+			if(text_mode != TEXT_MODE_BLANK) {
+				sendCDTextMessage(0, false);
+				sendCDTextMessage(1, false);
+				sendCDTextMessage(2, false);
+			}
+			#else
 			if(text_mode != TEXT_MODE_BLANK) {
 				text_timer_enabled = true;
 				text_timer_album = true;
@@ -157,6 +181,7 @@ void HondaCDHandler::loop() {
 				text_timer_song = true;
 				text_timer = 0;
 			}
+			#endif
 		}
 
 		if((ff || fr) && ff_fr_timer >= FRFF_INTERVAL) {
@@ -190,6 +215,7 @@ void HondaCDHandler::loop() {
 
 			sendCDIMIDTrackandTimeMessage();
 
+			#ifndef HW_IEBUS
 			if(text_mode != TEXT_MODE_BLANK) {
 				text_timer = 0;
 				text_timer_enabled = true;
@@ -197,6 +223,7 @@ void HondaCDHandler::loop() {
 				text_timer_artist = true;
 				text_timer_album = true;
 			}
+			#endif
 		}
 
 		if(parameter_list->radio_ping_timer > RADIO_PING_WAIT) {
@@ -225,6 +252,7 @@ void HondaCDHandler::loop() {
 			ie_driver->cacheAIBus();
 		}
 
+		#ifndef HW_IEBUS
 		if((imid_cmd&IMID_REFRESH_CLEAR) != 0) { //Clear the IMID.
 			if(imid_handler->clearIMIDCDText())
 				imid_cmd &= ~(IMID_REFRESH_CLEAR);
@@ -234,6 +262,7 @@ void HondaCDHandler::loop() {
 			if(imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status)))
 				imid_cmd &= ~COMMAND_WRITE_IMID_TRACK_MSG;
 		}
+		#endif
 
 		if(resend_cache_vec.size() > 0 && resend_field_cache_vec.size() > 0) { //Rewrite text to the IMID.
 			const String text = resend_cache_vec[0];
@@ -253,6 +282,7 @@ void HondaCDHandler::loop() {
 				resend_text = "";
 		}
 
+		#ifndef HW_IEBUS
 		if((track_cmd&COMMAND_WRITE_RADIO_TRACK_MSG) != 0) {
 			uint8_t track_data[] = {0x39, 0x0, ai_cd_status, 0x0, 0x3F, 0x0, disc, track};
 
@@ -306,6 +336,7 @@ void HondaCDHandler::loop() {
 			
 			clear_text_cmd = 0;
 		}
+		#endif
 	}
 }
 
@@ -330,8 +361,6 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 
 		ai_driver->writeAIData(&test_msg, false);
 	}*/
-
-	sendIEAckMessage(IE_ID_CDC);
 	
 	if(the_message->l == 4) { //Handshake message.
 		if(the_message->data[0] == 0x1 && the_message->data[1] == 0x1) {
@@ -372,6 +401,10 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 
 		const uint8_t message_type = the_message->data[4], str = the_message->data[5], last_status = getIECDStatus(ai_cd_status), last_repeat = getIECDRepeat(ai_cd_status);
 		const uint8_t last_folder = folder_num;
+		
+		#ifdef HW_IEBUS
+		imid_handler->resetCDTextTimer();
+		#endif
 			
 		if(str == 0x0) {
 			ai_cd_status = getAICDStatus(message_type, the_message->data[12]);
@@ -402,18 +435,32 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 			disc = getByteFromBCD(the_message->data[6]);
 			track = getByteFromBCD(the_message->data[10]);
 
+			#ifndef HW_IEBUS
 			if(text_control) {
 				text_timer = 0;
 				text_timer_enabled = true;
 			}
+			#endif
 
 			bool track_changed = false;
 			
 			if(disc_and_track != uint16_t((disc << 8) | track) || getIECDStatus(ai_cd_status) != last_status || getIECDRepeat(ai_cd_status) != last_repeat) {
+				#ifdef HW_IEBUS
+				uint8_t track_data[] = {0x39, 0x0, ai_cd_status, 0x0, 0x3F, 0x0, disc, track};
+				AIData track_msg(sizeof(track_data), ID_CDC, ID_RADIO, track_data);
+
+				ai_driver->writeAIData(&track_msg, parameter_list->radio_connected);
+
+				second_sent = false;
+				#else
 				track_cmd |= COMMAND_WRITE_RADIO_TRACK_MSG;
 				text_mode = TEXT_MODE_BLANK;
+				#endif
 
 				if(disc != ((disc_and_track&0xFF00)>>8)) {
+					#ifdef HW_IEBUS
+					text_mode = TEXT_MODE_BLANK;
+					#endif
 					display_parameter = TEXT_NONE;
 					if(use_function_timer && parameter_list->imid_connected && text_control) {
 						imid_handler->setIMIDSource(ID_CDC, 0);
@@ -422,6 +469,15 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 					}
 				}
 
+				#ifdef HW_IEBUS
+				const bool clear_track_artist = track != (disc_and_track&0xFF), clear_album = disc != ((disc_and_track&0xFF00)>>8) || text_mode == TEXT_MODE_MP3,
+							clear_folder = folder_num != last_folder && text_mode == TEXT_MODE_MP3, clear_file = track != (disc_and_track&0xFF) && text_mode==TEXT_MODE_MP3;
+				clearCDText(clear_track_artist, clear_track_artist, clear_album, clear_folder, clear_file);
+				if(text_control) {
+					clearAICDText(clear_track_artist, clear_track_artist, clear_album, clear_folder, clear_file);
+					sendCDTrackMessage();
+				}
+				#else
 				if(track != (disc_and_track&0xFF)) {
 					clear_text_cmd |= COMMAND_CLEAR_TEXT_SONG;
 					clear_text_cmd |= COMMAND_CLEAR_TEXT_ARTIST;
@@ -437,10 +493,15 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 					clear_text_cmd |= COMMAND_CLEAR_TEXT_FILE;
 
 				text_request_timer = 0;
+				#endif
 				if(text_control) {		
 					if((disc != ((disc_and_track&0xFF00)>>8)) || text_mode == TEXT_MODE_MP3) { 
 						if(parameter_list->imid_connected)
+							#ifdef HW_IEBUS
+							imid_handler->clearIMIDCDText();
+							#else
 							imid_cmd |= IMID_REFRESH_CLEAR;
+							#endif
 
 						clearExternalCDIMID(true);
 					}
@@ -449,7 +510,11 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 						sendCDTrackMessage();
 
 					if(getIECDStatus(ai_cd_status) != last_status || getIECDRepeat(ai_cd_status) != last_repeat)
+						#ifdef HW_IEBUS
+						sendCDTrackMessage();
+						#else
 						track_cmd |= COMMAND_WRITE_FUNCTION;
+						#endif
 				}
 
 				track_changed = true;
@@ -460,7 +525,27 @@ void HondaCDHandler::interpretCDMessage(IE_Message* the_message, const bool list
 			timer = getByteFromBCD(the_message->data[7])*60 + getByteFromBCD(the_message->data[8]);
 			
 			if(timer != last_timer) {
+				#ifdef HW_IEBUS
+				const int bytes = getTimeBytes(timer);
+
+				AIData timer_msg(bytes + 1, ID_CDC, ID_RADIO);
+				timer_msg[0] = 0x3B;
+
+				for(int i=0;i<bytes;i+=1)
+					timer_msg[i+1] = (timer>>(8*(bytes-i-1)))&0xFF;
+				
+				ai_driver->writeAIData(&timer_msg, parameter_list->radio_connected);
+				if(text_control) {
+					sendCDTimeMessage();
+					sendCDIMIDTrackandTimeMessage();
+				}
+				if(!second_sent) {
+					second_sent = true;
+					text_request_timer = 0;
+				}
+				#else
 				track_cmd |= COMMAND_WRITE_TIME_MESSAGES;
+				#endif
 				second_timer = 0;
 			}
 
@@ -1310,8 +1395,12 @@ void HondaCDHandler::sendCDLoadWaitMessage(const uint8_t message_type) {
 		
 		if(parameter_list->imid_connected) {
 			if(display_parameter == TEXT_NONE) {
+				#ifdef HW_IEBUS
+				imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status));
+				#else
 				if(!imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status)))
 					imid_cmd |= COMMAND_WRITE_IMID_TRACK_MSG;
+				#endif
 			}
 		} else if(parameter_list->external_imid_char > 0 && parameter_list->external_imid_lines > 0) {
 			if(message_type == 0x18) {
@@ -1391,10 +1480,15 @@ void HondaCDHandler::startTextTimer(const uint8_t field) {
 	if(text_mode == TEXT_MODE_BLANK)
 		return;
 
+	#ifndef HW_IEBUS
 	text_timer = 0;
 	text_timer_enabled = true;
+	#endif
 
 	if(text_mode == TEXT_MODE_WITH_TEXT) {
+		#ifdef HW_IEBUS
+		sendCDTextMessage(field, true);
+		#else
 		text_request_timer = 0;
 		switch(field) {
 			case TEXT_ALBUM:
@@ -1407,7 +1501,32 @@ void HondaCDHandler::startTextTimer(const uint8_t field) {
 				text_timer_song = true;
 				break;
 		}
+		#endif
 	} else if(text_mode == TEXT_MODE_MP3) {
+		#ifdef HW_IEBUS
+		uint8_t new_field;
+		switch(field) {
+			case 3:
+				new_field = TEXT_ALBUM;
+				break;
+			case 4:
+				new_field = TEXT_ARTIST;
+				break;
+			case 2:
+				new_field = TEXT_SONG;
+				break;
+			case 0:
+				new_field = TEXT_FOLDER;
+				break;
+			case 1:
+				new_field = TEXT_FILE;
+				break;
+			default:
+				return;
+		}
+
+		sendCDTextMessage(new_field, true);
+		#else
 		text_request_timer = 0;
 		switch(field) {
 			case 3:
@@ -1426,6 +1545,7 @@ void HondaCDHandler::startTextTimer(const uint8_t field) {
 				text_timer_file = true;
 				break;
 		}
+		#endif
 	}
 }
 
@@ -1548,10 +1668,12 @@ void HondaCDHandler::sendCDIMIDTextMessage(const uint8_t field, String meta_text
 
 //Increment the info screen.
 void HondaCDHandler::incrementInfo() {
+	#ifndef HW_IEBUS
 	if(text_timer_enabled) {
 		text_timer_info_change = true;
 		return;
 	}
+	#endif
 
 	mode_timer_enabled = false;
 
@@ -1643,11 +1765,17 @@ void HondaCDHandler::incrementInfo() {
 		}
 
 		sendCDIMIDTrackandTimeMessage();
+		#ifdef HW_IEBUS
+		sendCDTextMessage(TEXT_SONG, true);
+		sendCDTextMessage(TEXT_ARTIST, true);
+		sendCDTextMessage(TEXT_ALBUM, true);
+		#else
 		text_timer = 0;
 		text_timer_enabled = true;
 		text_timer_song = true;
 		text_timer_artist = true;
 		text_timer_album = true;
+		#endif
 	}
 }
 
@@ -1659,8 +1787,12 @@ void HondaCDHandler::sendCDIMIDTrackandTimeMessage() {
 	if(!mode_timer_enabled) {
 		if(parameter_list->imid_connected) {
 			if(display_parameter == TEXT_NONE) {
+				#ifdef HW_IEBUS
+				imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status));
+				#else
 				if(!imid_handler->writeIMIDCDCTrackMessage(disc, track, 0xFF, timer, getIECDStatus(ai_cd_status), getIECDRepeat(ai_cd_status)))
 					imid_cmd |= COMMAND_WRITE_IMID_TRACK_MSG;
+				#endif
 			}
 		} else if(parameter_list->external_imid_cd) {
 			sendAICDStatusMessage(ID_IMID_SCR);
@@ -1888,9 +2020,11 @@ void HondaCDHandler::sendIMIDInfoMessage(const bool resend) {
 	}
 	
 	if((resend || scroll_changed)) {
+		#ifndef HW_IEBUS
 		if(text_timer_enabled) {
 			while (text_timer < TEXT_REFRESH_TIMER);
 		}
+		#endif
 		sendIMIDInfoMessage(text_to_send);
 	}
 }

@@ -66,6 +66,8 @@ public:
 
 	void sendAcknowledgement(const uint8_t sender, const uint8_t receiver);
 
+	void flushTx();
+
 	void setAckCache(const bool ack_cache, const bool auto_off = true);
 	void awaitCachedAcknowledgment(const unsigned long wait);
 
@@ -79,7 +81,7 @@ private:
 	vector<AIData> multi_cache = vector<AIData>(0); //Cache for multi-block messages.
 	vector<SocketMessage> tx_cache = vector<SocketMessage>(0);
 
-	vector<AIData> recent_tx;
+	vector<AIData> recent_tx, resend_tx;
 
 	unsigned long* timer = nullptr;
 

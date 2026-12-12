@@ -139,7 +139,6 @@ private:
 	Audio_Window* audio_window;
 	PhoneWindow* phone_window;
 	Main_Menu_Window* main_window;
-	NavWindow* misc_window;
 
 	CameraHandler* camera_handler;
 

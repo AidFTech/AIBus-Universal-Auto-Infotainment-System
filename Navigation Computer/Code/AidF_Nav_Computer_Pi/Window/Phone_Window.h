@@ -2,16 +2,22 @@
 #include "../Menu/Nav_Menu.h"
 #include "../Serial_AIBus_Handler.h"
 
+#include "../Locale/Locale.h"
+
 #ifndef phone_window_h
 #define phone_window_h
 
 #include "Audio_Window.h"
 #include "Phone_Img.h"
 
+#define PHONE_REFRESH_TIMER 200
+
 class PhoneWindow : public NavWindow {
 public:
 	PhoneWindow(AttributeList *attribute_list);
 	~PhoneWindow();
+	
+	void loop();
 
 	void drawWindow();
 	void refreshWindow();
@@ -28,13 +34,20 @@ private:
 	TextBox* subtitle_area_box[3];
 	bool subtitle_area_change[3];
 
+	std::string menu_area_text[5];
+	bool menu_area_change[5];
+
 	NavMenu* side_menu, *settings_menu = nullptr;
 	uint8_t settings_menu_sender = ID_RADIO;
 	bool settings_menu_active = false, settings_menu_prep = false;
+	bool dial_pad_active = false;
+	bool use_refresh_timer = false;
 
 	SDL_Texture* phone_texture = NULL;
 
-	unsigned long last_exit = 0;
+	unsigned long last_exit = 0, refresh_timer = 0;
+
+	string dial_digits = "";
 
 	void interpretPhoneScreenChange(AIData* ai_b);
 	void refreshPhoneScreen();
@@ -43,6 +56,13 @@ private:
 	void handleEnterButton();
 
 	void initializeSettingsMenu(AIData* ai_b);
+
+	void createDialPad(const string init = "");
+	void incrementDialPad(const int sym);
+	void decrementDialPad();
+	void dial();
+
+	string getDialString();
 
 	void sendMenuClose();
 	void sendMenuClose(const uint8_t receiver);

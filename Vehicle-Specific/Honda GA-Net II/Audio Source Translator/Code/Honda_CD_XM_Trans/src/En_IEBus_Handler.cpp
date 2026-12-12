@@ -1,7 +1,7 @@
 #include "En_IEBus_Handler.h"
 
 #ifdef HW_IEBUS
-EnIEBusHandler::EnIEBusHandler(Stream* ie_serial, const int8_t active_pin) : IEBusHandler(ie_serial, active_pin) {
+EnIEBusHandler::EnIEBusHandler(Stream* ie_serial, const int8_t active_pin, const int8_t rx_pin) : IEBusHandler(ie_serial, active_pin, rx_pin) {
 	
 }
 #else
@@ -13,7 +13,7 @@ EnIEBusHandler::EnIEBusHandler(const int8_t rx_pin, const int8_t tx_pin) : IEBus
 #ifndef HW_IEBUS
 //Initialize the handler.
 void EnIEBusHandler::init(EnIEBusParams* ie_params) {
-	this->ai_handler = ie_params->ai_handler;
+	this->en_ai_handler = ie_params->en_ai_handler;
 
 	this->low_byte_register = ie_params->low_byte_register;
 	this->high_byte_register = ie_params->high_byte_register;
@@ -65,26 +65,47 @@ void EnIEBusHandler::init(EnIEBusParams* ie_params) {
 		}
 	}
 }
+#else
+//Initialize the IEBus handler.
+void EnIEBusHandler::init(EnAIBusHandler* en_ai_handler) {
+	this->en_ai_handler = en_ai_handler;
+}
+
+void EnIEBusHandler::wait() {
+	en_ai_handler->cacheAllPending();
+}
 #endif
 
 bool EnIEBusHandler::cacheAIBus(const bool repeat) {
-	if(this->ai_handler != NULL) {
+	if(this->en_ai_handler != NULL) {
 		if(repeat) {
 			elapsedMillis ai_timer;
 			while(ai_timer < 100) {
-				if(this->ai_handler->cacheAllPending())
+				if(this->en_ai_handler->cacheAllPending())
 					return true;
 			}
-		} else return this->ai_handler->cacheAllPending();
+		} else return this->en_ai_handler->cacheAllPending();
 	} else
 		return false;
+}
+
+//Send a message.
+void EnIEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait) {
+	en_ai_handler->cacheAllPending();
+	IEBusHandler::sendMessage(ie_d, ack_response, checksum, wait);
+}
+
+//Read a message.
+int EnIEBusHandler::readMessage(IE_Message* ie_d, bool ack_response, const uint16_t id) {
+	en_ai_handler->cacheAllPending();
+	return IEBusHandler::readMessage(ie_d, ack_response, id);
 }
 
 //Get any pending AIBus messages to the specified ID.
 AIData EnIEBusHandler::getAIBus(const uint8_t id) {
 	AIData ai_return(0,0,0);
 	uint8_t id_list[] = {id};
-	ai_handler->getPending(id_list, sizeof(id_list), &ai_return);
+	en_ai_handler->getPending(id_list, sizeof(id_list), &ai_return);
 
 	return ai_return;
 }
@@ -97,7 +118,7 @@ AIData EnIEBusHandler::getAIBus(const uint8_t* id, const int id_l) {
 	for(int i=0;i<id_l;i+=1)
 		id_list[i] = id[i];
 
-	ai_handler->getPending(id_list, sizeof(id_list), &ai_return);
+	en_ai_handler->getPending(id_list, sizeof(id_list), &ai_return);
 
 	return ai_return;
 }
@@ -105,62 +126,62 @@ AIData EnIEBusHandler::getAIBus(const uint8_t* id, const int id_l) {
 #ifndef HW_IEBUS
 void EnIEBusHandler::sendMessageStrict(IE_Message* ie_d, const bool ack_response, const bool checksum) {
 	IEBusHandler::sendMessage(ie_d, ack_response, checksum);
-	//ai_handler->clearSerial();
+	//en_ai_handler->clearSerial();
 
 	*rec_clear_register &= ~rec_clear_bitmask;
 	*rec_clear_register |= rec_clear_bitmask;
 }
 
 void EnIEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum) {
-	//ai_handler->cacheAllPending();
-	//ai_handler->clearSerial();
+	//en_ai_handler->cacheAllPending();
+	//en_ai_handler->clearSerial();
 	IEBusHandler::sendMessage(ie_d, ack_response, checksum);
-	//ai_handler->clearSerial();
+	//en_ai_handler->clearSerial();
 
 	*rec_clear_register &= ~rec_clear_bitmask;
 	*rec_clear_register |= rec_clear_bitmask;
 }
 
 void EnIEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait) {
-	//ai_handler->cacheAllPending();
-	//ai_handler->clearSerial();
+	//en_ai_handler->cacheAllPending();
+	//en_ai_handler->clearSerial();
 	IEBusHandler::sendMessage(ie_d, ack_response, checksum, wait);
-	//ai_handler->clearSerial();
+	//en_ai_handler->clearSerial();
 
 	*rec_clear_register &= ~rec_clear_bitmask;
 	*rec_clear_register |= rec_clear_bitmask;
 }
 
 int EnIEBusHandler::readMessage(IE_Message* ie_d, bool ack_response, const uint16_t id)  {
-	/*int avail = ai_handler->dataAvailable(false);
+	/*int avail = en_ai_handler->dataAvailable(false);
 	elapsedMicros timer;
 
 	while(timer < AI_DELAY_U) {
-		if(ai_handler->dataAvailable(false) != avail || ai_handler->dataAvailable(false) > 0) {
-			ai_handler->cacheAllPending();
-			avail = ai_handler->dataAvailable(false);
+		if(en_ai_handler->dataAvailable(false) != avail || en_ai_handler->dataAvailable(false) > 0) {
+			en_ai_handler->cacheAllPending();
+			avail = en_ai_handler->dataAvailable(false);
 			timer = 0;
 		}
 	}*/
 	
-	//ai_handler->cacheAllPending();
-	//ai_handler->clearSerial();
+	//en_ai_handler->cacheAllPending();
+	//en_ai_handler->clearSerial();
 	const int result = IEBusHandler::readMessage(ie_d, ack_response, id);
-	//ai_handler->clearSerial();
+	//en_ai_handler->clearSerial();
 	
 	if(result == 0) {
 		*rec_clear_register &= ~rec_clear_bitmask;
 		*rec_clear_register |= rec_clear_bitmask;
 	}
-	//ai_handler->waitForAIBus();
-	ai_handler->cacheAllPending();
+	//en_ai_handler->waitForAIBus();
+	en_ai_handler->cacheAllPending();
 
 	return result;
 }
 
 int EnIEBusHandler::readMessageStrict(IE_Message* ie_d, bool ack_response, const uint16_t id) {
 	const int result = IEBusHandler::readMessage(ie_d, ack_response, id);
-	//ai_handler->clearSerial();
+	//en_ai_handler->clearSerial();
 
 	if(result == 0) {
 		*rec_clear_register &= ~rec_clear_bitmask;
@@ -173,8 +194,8 @@ int EnIEBusHandler::readMessageStrict(IE_Message* ie_d, bool ack_response, const
 
 //Add an AIBus ID.
 void EnIEBusHandler::addID(const uint8_t id) {
-	if(this->ai_handler != NULL)
-		this->ai_handler->addID(id);
+	if(this->en_ai_handler != NULL)
+		this->en_ai_handler->addID(id);
 }
 
 #ifndef HW_IEBUS

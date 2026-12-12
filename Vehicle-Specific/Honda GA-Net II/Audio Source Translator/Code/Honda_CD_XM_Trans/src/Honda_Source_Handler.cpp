@@ -27,52 +27,66 @@ bool HondaSourceHandler::sendHandshakeAckMessage() {
 	uint8_t handshake4_data[] = {0x4};
 	IE_Message handshake_message4(sizeof(handshake4_data), IE_ID_RADIO, device_ie_id, 0xF, true);
 	handshake_message4.refreshIEData(handshake4_data);
+
+	#ifdef HW_IEBUS
+	ie_driver->addID(this->device_ai_id);
+
+	if(this->device_ie_id == IE_ID_IMID)
+		ie_driver->addID(ID_STEERING_CTRL);
+	#endif
 	
 	//First message...
 	ie_driver->sendMessage(&handshake_message, true, true);
 	
 	#ifndef HW_IEBUS
 	getIEAckMessage(device_ie_id);
+	#else
+	delay(20);
 	#endif
-	//delay(20);
 	
 	//Second message...
 	ie_driver->sendMessage(&handshake_message2, true, true);
 	
 	#ifndef HW_IEBUS
 	getIEAckMessage(device_ie_id);
+	#else
+	delay(20);
 	#endif
-	//delay(20);
 
 	//Third message...
 	ie_driver->sendMessage(&handshake_message3, true, true);
 
 	#ifndef HW_IEBUS
 	getIEAckMessage(device_ie_id);
+	#else
+	delay(20);
 	#endif
-	//delay(20);
 	
 	//Last message?
 	ie_driver->sendMessage(&handshake_message4, true, true);
 	
 	#ifndef HW_IEBUS
 	getIEAckMessage(device_ie_id);
+	#else
+	delay(20);
 	#endif
 
 	uint8_t function[] = {0x0, 0x1};
 	
 	sendFunctionMessage(ie_driver, true, device_ie_id, function, 2);
 	
+	#ifndef HW_IEBUS
 	ie_driver->addID(this->device_ai_id);
+	#endif
 	return true;
 }
 
+#ifndef HW_IEBUS
 //Send the acknowledgment message.
 void HondaSourceHandler::sendIEAckMessage(const uint16_t recipient) {
 	ie_driver->sendAcknowledgement(IE_ID_RADIO, recipient);
 }
 
-#ifndef HW_IEBUS
 //Get whether the acknowledgment message was sent.
 bool HondaSourceHandler::getIEAckMessage(const uint16_t sender) {
 	bool ack = false;

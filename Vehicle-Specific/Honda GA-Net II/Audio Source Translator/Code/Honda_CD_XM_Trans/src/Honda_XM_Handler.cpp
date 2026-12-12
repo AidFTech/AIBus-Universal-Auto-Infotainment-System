@@ -178,7 +178,9 @@ void HondaXMHandler::interpretSiriusMessage(IE_Message* the_message) {
 	if(the_message->l == 4) { //Handshake message.
 		if(the_message->data[0] == 0x1 && the_message->data[1] == 0x1) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(IE_ID_SIRIUS);
+			#endif
 
 			if(!this->parameter_list->first_xm) {
 				this->parameter_list->first_xm = true;
@@ -193,7 +195,9 @@ void HondaXMHandler::interpretSiriusMessage(IE_Message* the_message) {
 			}
 		} else if(the_message->data[0] == 0x5 && the_message->data[2] == 0x2) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(IE_ID_SIRIUS);
+			#endif
 			
 			delay(2);
 			
@@ -216,7 +220,9 @@ void HondaXMHandler::interpretSiriusMessage(IE_Message* the_message) {
 			xm_state = 0; //Decide state with next 60 message.
 	} else if(the_message->data[0] == 0x60 && the_message->data[1] == 0x19 && the_message->l > 5) { //Screen change message.
 		ack = false;
+		#ifndef HW_IEBUS
 		sendIEAckMessage(IE_ID_SIRIUS);
+		#endif
 		
 		const bool last_xm2 = xm2;
 		const uint16_t last_channel = *channel;
@@ -363,8 +369,10 @@ void HondaXMHandler::interpretSiriusMessage(IE_Message* the_message) {
 		}
 	}
 
+	#ifndef HW_IEBUS
 	if(ack)
 		sendIEAckMessage(IE_ID_SIRIUS);
+	#endif
 }
 
 //Interpret an XM AIBus message.
@@ -702,7 +710,9 @@ void HondaXMHandler::readAIBusMessage(AIData* the_message) {
 					IE_Message new_msg;
 					if(ie_driver->readMessage(&new_msg, true, IE_ID_RADIO) == 0) {
 						if(new_msg.sender == IE_ID_SIRIUS) {
+							#ifndef HW_IEBUS
 							sendIEAckMessage(new_msg.sender);
+							#endif
 							if(new_msg.l >= 6 && new_msg.data[0] == 0x10 && new_msg.data[1] == 0x19) {
 								full_xm = false;
 								full_xm_ack = true;

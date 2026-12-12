@@ -1,10 +1,12 @@
 #include <Arduino.h>
 #include <stdint.h>
+#include <SoftwareSerial.h>
 
 #include <elapsedMillis.h>
 #include <Vector.h>
 
 #include "AIBus.h"
+#include "AIBus_Handler.h"
 #include "IEBus.h"
 
 #ifndef IEBUSTRANSCEIVER_H
@@ -20,37 +22,60 @@
 #define IEBUS_CLK PIN_PC1 //Clock input.
 #define IEBUS_START PIN_PC2 //Start bit output.
 
-#define MY_ID 0x100
+#define IE_TIMER 300
 
-#define IE_CACHE_SIZE 16
+#define IE_BIT_0_HOLD_ON_LENGTH int(30e-6*F_CPU)
+#define IE_BIT_A_HOLD_ON_LENGTH int(27e-6*F_CPU)
+
+#define IE_BIT_COMPARE_LENGTH int(25e-6*F_CPU)
+#define IE_NORMAL_BIT_A_LENGTH int(32e-6*F_CPU)
+#define IE_NORMAL_BIT_LENGTH int(32e-6*F_CPU)
+#define IE_TEST_BIT_LENGTH int(38e-6*F_CPU)
+
+#define IE_START_HOLD_ON_LENGTH int(145e-6*F_CPU)
+#define IE_ACK_REPEAT_LIMIT int(200e-3*F_CPU)
+
+#define IE_CACHE_SIZE 8
+#define AI_CACHE_SIZE 8
+
+#define TIMER TCB2.CNT
+#define TIMER_LIMIT int(40e-6*F_CPU)
+#define TIMER_START_LIMIT int(350e-6*F_CPU)
 
 class IEBusTransceiver {
 public:
 	IEBusTransceiver();
 
+	void setup();
 	void loop();
 
 private:
-	bool readBit();
-	int16_t readBits(int count, bool use_parity, const bool use_ack, bool ack);
-
 	inline bool readMessage(IE_Message* rec);
 
-	void writeBit(const bool bit);
-	void writeBits(const int count, const uint16_t data, const bool use_parity, const bool use_ack);
-	void writeMessage(IE_Message* ie_data, const bool ack = true);
-	void writeMessageChecksum(IE_Message* ie_data);
+	inline void writeMessage(IE_Message* ie_data, const bool ack = true);
+	inline void writeMessageChecksum(IE_Message* ie_data);
 
-	IE_Message ie_cache[IE_CACHE_SIZE], ie_ack_cache[IE_CACHE_SIZE];
-	Vector<IE_Message> ie_cache_vec, ie_ack_vec;
+	SoftwareSerial ie_serial = SoftwareSerial(PIN_PA0, PIN_PA1);
 
-	elapsedMillis last_ie, last_aibus;
+	AIBusHandler ai_driver = AIBusHandler(&ie_serial, PIN_PA0, 0x11);
+
+	IE_Message ie_cache[IE_CACHE_SIZE];
+	Vector<IE_Message> ie_cache_vec;
+
+	elapsedMillis last_ie;
 	int avail = 0;
+
+	int16_t id = 0x100;
 
 	bool test_mode = false;
 };
 
 void setup();
 void loop();
+
+inline int8_t readBit();
+inline int16_t readBits(int count, bool use_parity, const bool use_ack, bool ack);
+inline void writeBit(const bool bit);
+inline void writeBits(const int count, const uint16_t data, const bool use_parity, const bool use_ack);
 
 #endif

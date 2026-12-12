@@ -9,6 +9,8 @@
 
 union canslator_eeprom_setting {
 	struct data {
+		uint8_t cx;
+
 		special_trim_t trim: 2;
 		transmission_t transmission: 3;
 
@@ -30,6 +32,7 @@ union canslator_eeprom_setting {
 		bool rearview_camera: 1;
 		bool lanewatch_camera: 1;
 		
+		bool parking_light_drl: 1;
 		bool ambient_lighting: 1;
 	} data;
 	uint8_t raw[sizeof(data)];

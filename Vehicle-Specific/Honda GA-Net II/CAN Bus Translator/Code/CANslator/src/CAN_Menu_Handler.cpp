@@ -23,8 +23,7 @@ bool CANMenuHandler::startMenu(const uint8_t count, const uint8_t rows, const bo
 	if(count%rows != 0)
 		div += 1;
 
-	//TODO: Screen width.
-	const uint16_t x = 0, y = 140, width = 800/div;
+	const uint16_t x = 0, y = 105, width = parameter_list->screen_w/div;
 	
 	start_menu_data[0] = 0x2B;
 	start_menu_data[1] = 0x50;
@@ -37,10 +36,10 @@ bool CANMenuHandler::startMenu(const uint8_t count, const uint8_t rows, const bo
 	start_menu_data[8] = (width&0xFF00)>>8;
 	start_menu_data[9] = width&0xFF;
 	start_menu_data[10] = 0x0;
-	start_menu_data[11] = 0x23;
+	start_menu_data[11] = 0x28;
 	
 	for(unsigned int i=0;i<title.length();i+=1)
-		start_menu_data[i+12] = uint8_t(title.charAt(i));
+		start_menu_data[i+12] = uint8_t(title[i]);
 	
 	if(loop)
 		start_menu_data[2] |= 0x80;
@@ -51,7 +50,7 @@ bool CANMenuHandler::startMenu(const uint8_t count, const uint8_t rows, const bo
 	elapsedMillis cancel_wait;
 	while(cancel_wait < 20) {
 		AIData ai_msg;
-		if(ai_handler->dataAvailable() > 0) {
+		if(ai_handler->dataAvailable(false) > 0) {
 			if(ai_handler->readAIData(&ai_msg, false)) {
 				if(ai_msg.l >= 2 && ai_msg.sender == ID_NAV_COMPUTER && ai_msg.receiver == ID_CANSLATOR && ai_msg.data[0] == 0x2B && ai_msg.data[1] == 0x40) { //No menu available.
 					return false;
@@ -136,22 +135,27 @@ bool CANMenuHandler::clearMenu() {
 }
 
 //Create the main settings menu.
-void CANMenuHandler::createMainSettingsMenu() {
+void CANMenuHandler::createMainSettingsMenu(const bool comfort_convenience) {
 	if(this->getActiveMenu() != ACTIVE_MENU_NONE) {
-		if(!this->clearMenu())
-			return;
+		//if(!this->clearMenu())
+		//	return;
 	}
 
 	MenuList main_settings = getMenu(MENU_INDEX_SETTINGS_MAIN, parameter_list->locale);
 
 	const uint8_t setting_count = uint8_t(main_settings.size());
-	if(!this->startMenu(setting_count, setting_count, false, main_settings.title))
+	if(!this->startMenu(setting_count, setting_count, false, main_settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
 	this->setActiveMenu(ACTIVE_MENU_SETTINGS_MAIN);
 
 	for(int i=0;i<setting_count;i+=1) {
-		if(main_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_AMBIENT_LIGHTING && !parameter_list->has_ambient_lighting)
+		if(main_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_MAIN_AMBIENT_LIGHTING && !parameter_list->has_ambient_lighting)
+			continue;
+
+		if(main_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_MAIN_COMFORT_CONVENIENCE && !comfort_convenience)
 			continue;
 
 		this->appendMenu(i, main_settings[i]);
@@ -161,14 +165,16 @@ void CANMenuHandler::createMainSettingsMenu() {
 }
 
 //Create the factory lighting menu.
-void CANMenuHandler::createLightingMenu(const bool light_sensor_connected) {
+void CANMenuHandler::createLightingMenu(const bool light_sensor_detected, const bool light_sensor_connected) {
 	const MenuList light_settings = getMenu(MENU_INDEX_SETTINGS_LIGHTING, parameter_list->locale);
 	const active_menu_t last_menu = this->getActiveMenu();
 	const uint8_t setting_count = uint8_t(light_settings.size());
 
 	if(last_menu != ACTIVE_MENU_SETTINGS_LIGHTING &&
-		!this->startMenu(setting_count, setting_count, false, light_settings.title))
+		!this->startMenu(setting_count, setting_count, false, light_settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
 	this->setActiveMenu(ACTIVE_MENU_SETTINGS_LIGHTING);
 
@@ -176,10 +182,14 @@ void CANMenuHandler::createLightingMenu(const bool light_sensor_connected) {
 		String setting = light_settings[i];
 
 		if(light_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_LIGHTING_AUTO_SENSITIVITY) {
+			if(!light_sensor_detected)
+				continue;
+		} else if(light_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_LIGHTING_PARKING_LIGHTS) {
 			if(!light_sensor_connected)
 				continue;
-		} else if(light_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_LIGHTING_PARKING_LIGHTS)
+
 			setting = (parameter_list->parking_lights ? "#RON " : "#ROF ") + setting;
+		}
 
 		this->appendMenu(i, setting);
 	}
@@ -188,27 +198,84 @@ void CANMenuHandler::createLightingMenu(const bool light_sensor_connected) {
 		this->displayMenu(1);
 }
 
+//Create the interior light dimming time menu.
+void CANMenuHandler::createInteriorLightDimmingMenu(const int value) {
+	const int norm_value = 3 - value;
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_INTERIOR_TIME, ACTIVE_MENU_SETTINGS_INTERIOR_LIGHT_DIMMING, norm_value);
+}
+
+//Create the headlight auto off time menu.
+void CANMenuHandler::createHeadlightAutoOffMenu(const int value) {
+	int norm_value = 0;
+	if(value < 60 && value >= 30)
+		norm_value = 1;
+	else if(value < 30 && value >= 15)
+		norm_value = 2;
+	else if(value < 15)
+		norm_value = 3;
+
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_AUTO_OFF_TIMER, ACTIVE_MENU_SETTINGS_HEADLIGHT_AUTO_OFF, norm_value);
+}
+
 //Create the auto light sensitivity menu.
 void CANMenuHandler::createAutoLightSensitivityMenu(const int value) {
-	const MenuList light_settings = getMenu(MENU_INDEX_SETTINGS_AUTO_SENSITIVITY, parameter_list->locale);
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_AUTO_SENSITIVITY, ACTIVE_MENU_SETTINGS_AUTO_SENSITIVITY, value);
+}
+
+//Create the factory door setup menu.
+void CANMenuHandler::createDoorMenu(const bool keyless_lock_ack) {
+	const MenuList door_settings = getMenu(MENU_INDEX_SETTINGS_DOORS, parameter_list->locale);
 	const active_menu_t last_menu = this->getActiveMenu();
-	const uint8_t setting_count = uint8_t(light_settings.size());
+	const uint8_t setting_count = uint8_t(door_settings.size());
 
-	if(last_menu != ACTIVE_MENU_SETTINGS_AUTO_SENSITIVITY &&
-		!this->startMenu(setting_count, setting_count, false, light_settings.title))
+	if(last_menu != ACTIVE_MENU_SETTINGS_DOORS &&
+		!this->startMenu(setting_count, setting_count, false, door_settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
-	this->setActiveMenu(ACTIVE_MENU_SETTINGS_AUTO_SENSITIVITY);
+	this->setActiveMenu(ACTIVE_MENU_SETTINGS_DOORS);
 
-	for(int i=0;i<light_settings.size();i+=1) {
-		String setting = light_settings[i];
+	for(int i=0;i<door_settings.size();i+=1) {
+		String setting = door_settings[i];
+		
+		if(door_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_DOORS_KEYLESS_ACK)
+			setting = (keyless_lock_ack ? "#RON " : "#ROF ") + setting;
 
-		setting = ((i == value) ? "#CON " : "#COF ") + setting;
 		this->appendMenu(i, setting);
 	}
 
-	if(last_menu != ACTIVE_MENU_SETTINGS_AUTO_SENSITIVITY)
-		this->displayMenu(value >= 0 && value < light_settings.size() ? value + 1 : light_settings.getLocalIndex(MENU_INDEX_SETTINGS_AUTO_SENSITIVITY_MED));
+	if(last_menu != ACTIVE_MENU_SETTINGS_DOORS)
+		this->displayMenu(1);
+}
+
+//Create the auto door lock menu.
+void CANMenuHandler::createAutoDoorLockMenu(const int value) {
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_AUTO_DOOR_LOCK, ACTIVE_MENU_SETTINGS_AUTO_LOCK, value);
+}
+
+//Create the door lock mode menu.
+void CANMenuHandler::createDoorLockModeMenu(const int value) {
+	const int norm_value = 1 - value;
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_DOOR_LOCK_MODE, ACTIVE_MENU_SETTINGS_LOCK_MODE, norm_value);
+}
+
+//Create the auto unlock menu.
+void CANMenuHandler::createAutoUnlockMenu(const int value) { //TODO: This one has extra options on the CR-V and possibly other vehicles.
+	int norm_value = 0;
+	if(value == 1)
+		norm_value = 1;
+	else if(value == 4)
+		norm_value = 2;
+	else if(value == 6)
+		norm_value = 3;
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK, ACTIVE_MENU_SETTINGS_AUTO_UNLOCK, norm_value);
+}
+
+//Create the door lock mode menu.
+void CANMenuHandler::createSecurityRelockMenu(const int value) {
+	const int norm_value = 3 - value;
+	createVehicleChoiceMenu(MENU_INDEX_SETTINGS_RELOCK, ACTIVE_MENU_SETTINGS_SECURITY_RELOCK, norm_value);
 }
 
 //Create the comfort/convenience settings menu.
@@ -222,8 +289,10 @@ void CANMenuHandler::createComfortConvenienceMenu(const bool light_sensor_connec
 
 	const uint8_t setting_count = uint8_t(comfort_settings.size());
 	if(last_menu != ACTIVE_MENU_SETTINGS_COMFORT_CONVENIENCE &&
-		!this->startMenu(setting_count, setting_count, false, comfort_settings.title))
+		!this->startMenu(setting_count, setting_count, false, comfort_settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
 	this->setActiveMenu(ACTIVE_MENU_SETTINGS_COMFORT_CONVENIENCE);
 
@@ -258,8 +327,10 @@ void CANMenuHandler::createAmbientLightingMenu(const bool slider_only) {
 	const uint8_t setting_count = uint8_t(light_settings.size());
 
 	if(last_menu != ACTIVE_MENU_SETTINGS_AMBIENT_LIGHTING &&
-		!this->startMenu(setting_count, setting_count, false, light_settings.title))
+		!this->startMenu(setting_count, setting_count, false, light_settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
 	this->setActiveMenu(ACTIVE_MENU_SETTINGS_AMBIENT_LIGHTING);
 
@@ -270,9 +341,9 @@ void CANMenuHandler::createAmbientLightingMenu(const bool slider_only) {
 		String setting = light_settings[i];
 
 		if(light_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_AMBIENT_LIGHTING_DOOR)
-			setting = parameter_list->ambient_light_enable_door ? "#RON " : "#ROF " + setting;
+			setting = (parameter_list->ambient_light_enable_door ? "#RON " : "#ROF ") + setting;
 		else if(light_settings.getGlobalIndex(i) == MENU_INDEX_SETTINGS_AMBIENT_LIGHTING_INTERIOR)
-			setting = parameter_list->ambient_light_enable_int ? "#RON " : "#ROF " + setting;
+			setting = (parameter_list->ambient_light_enable_int ? "#RON " : "#ROF ") + setting;
 
 		this->appendMenu(i, setting);
 
@@ -293,8 +364,10 @@ void CANMenuHandler::createHeadlightTempereatureMenu() {
 
 	const uint8_t setting_count = uint8_t(headlight_settings.size());
 	if(last_menu != ACTIVE_MENU_SETTINGS_HEADLIGHT_INTEGRATION &&
-		!this->startMenu(setting_count, setting_count, false, headlight_settings.title))
+		!this->startMenu(setting_count, setting_count, false, headlight_settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
 	this->setActiveMenu(ACTIVE_MENU_SETTINGS_HEADLIGHT_INTEGRATION);
 
@@ -317,8 +390,10 @@ void CANMenuHandler::createSecretMenu() {
 	const uint8_t setting_count = uint8_t(secret_menu.size());
 
 	if(last_menu != ACTIVE_MENU_SECRET_MAIN &&
-		!this->startMenu(setting_count, setting_count, false, secret_menu.title))
+		!this->startMenu(setting_count, setting_count, false, secret_menu.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
 		return;
+	}
 
 	this->setActiveMenu(ACTIVE_MENU_SECRET_MAIN);
 
@@ -327,4 +402,130 @@ void CANMenuHandler::createSecretMenu() {
 
 	if(last_menu != ACTIVE_MENU_SECRET_MAIN)
 		this->displayMenu(1);
+}
+
+//Create the trim/option dev menu.
+void CANMenuHandler::createTrimMenu() {
+	const MenuList trim_menu = getMenu(MENU_INDEX_TRIM_OPTIONS, parameter_list->locale);
+	const active_menu_t last_menu = this->getActiveMenu();
+
+	const uint8_t setting_count = uint8_t(trim_menu.size());
+
+	if(last_menu != ACTIVE_MENU_SECRET_TRIM &&
+		!this->startMenu(setting_count, setting_count, false, trim_menu.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
+		return;
+	}
+
+	this->setActiveMenu(ACTIVE_MENU_SECRET_TRIM);
+
+	for(int i=0;i<trim_menu.size();i+=1) {
+		String option = trim_menu[i];
+
+		if(i<4) //Trim type.
+			option = (parameter_list->special_trim == i ? "#CON " : "#COF ") + option;
+		else {
+			switch(trim_menu.getGlobalIndex(i)) {
+			case MENU_INDEX_TRIM_OPTIONS_PUSHBUTTON:
+				option = (parameter_list->pushbutton ? "#RON " : "#ROF ") + option;
+				break;
+			case MENU_INDEX_TRIM_OPTIONS_LWC:
+				option = (parameter_list->has_lanewatch ? "#RON " : "#ROF ") + option;
+				break;
+			case MENU_INDEX_TRIM_OPTIONS_BACKUP_CAMERA:
+				option = (parameter_list->has_rearview_camera ? "#RON " : "#ROF ") + option;
+				break;
+			}
+		}
+
+		appendMenu(i, option);
+	}
+
+	if(last_menu != ACTIVE_MENU_SECRET_TRIM)
+		this->displayMenu(1);
+}
+
+//Create the transmission dev menu.
+void CANMenuHandler::createTransmissionMenu() {
+	const MenuList transmission_menu = getMenu(MENU_INDEX_TRANSMISSION_OPTIONS, parameter_list->locale);
+	const active_menu_t last_menu = this->getActiveMenu();
+
+	const uint8_t setting_count = uint8_t(transmission_menu.size());
+
+	if(last_menu != ACTIVE_MENU_SECRET_TRANSMISSION &&
+		!this->startMenu(setting_count, setting_count, false, transmission_menu.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
+		return;
+	}
+
+	this->setActiveMenu(ACTIVE_MENU_SECRET_TRANSMISSION);
+
+	for(int i=0;i<transmission_menu.size();i+=1)
+		appendMenu(i, String(parameter_list->transmission == i ? "#CON " : "#COF ") + transmission_menu[i]);
+
+	if(last_menu != ACTIVE_MENU_SECRET_TRANSMISSION)
+		this->displayMenu(1);
+}
+
+//Create the additional options dev menu.
+void CANMenuHandler::createAdditionalOptionsMenu() {
+	const MenuList option_menu = getMenu(MENU_INDEX_ADDITIONAL_OPTIONS, parameter_list->locale);
+	const active_menu_t last_menu = this->getActiveMenu();
+
+	const uint8_t setting_count = uint8_t(option_menu.size());
+
+	if(last_menu != ACTIVE_MENU_SECRET_ADDITIONAL_OPTIONS &&
+		!this->startMenu(setting_count, setting_count, false, option_menu.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
+		return;
+	}
+
+	this->setActiveMenu(ACTIVE_MENU_SECRET_ADDITIONAL_OPTIONS);
+
+	for(int i=0;i<option_menu.size();i+=1) {
+		String option = option_menu[i];
+
+		if(i >= 1 && i<4) //DRL.
+			option = (parameter_list->drl_setting == i - 1 ? "#CON " : "#COF ") + option;
+		else {
+			switch(option_menu.getGlobalIndex(i)) {
+			case MENU_INDEX_ADDITIONAL_OPTIONS_PARKING_DRL:
+				option = (parameter_list->parking_light_drl ? "#RON " : "#ROF ") + option;
+				break;
+			case MENU_INDEX_ADDITIONAL_OPTIONS_AMBIENT_LIGHTING:
+				option = (parameter_list->has_ambient_lighting ? "#RON " : "#ROF ") + option;
+				break;
+			}
+		}
+
+		appendMenu(i, option);
+	}
+
+	if(last_menu != ACTIVE_MENU_SECRET_ADDITIONAL_OPTIONS)
+		this->displayMenu(1);
+}
+
+//Create an option menu.
+void CANMenuHandler::createVehicleChoiceMenu(const canslator_menu_index menu_index, const active_menu_t menu_enum, const int value) {
+	const MenuList settings = getMenu(menu_index, parameter_list->locale);
+	const active_menu_t last_menu = this->getActiveMenu();
+	const uint8_t setting_count = uint8_t(settings.size());
+
+	if(last_menu != menu_enum &&
+		!this->startMenu(setting_count, setting_count, false, settings.title)) {
+		setActiveMenu(ACTIVE_MENU_NONE);
+		return;
+	}
+
+	this->setActiveMenu(menu_enum);
+
+	for(int i=0;i<settings.size();i+=1) {
+		String setting = settings[i];
+
+		setting = ((i == value) ? "#CON " : "#COF ") + setting;
+		this->appendMenu(i, setting);
+	}
+
+	if(last_menu != menu_enum)
+		this->displayMenu(value >= 0 && value < settings.size() ? value + 1 : 1);
 }

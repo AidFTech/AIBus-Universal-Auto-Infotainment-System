@@ -232,16 +232,22 @@ void TextHandler::sendLongRDSMessage(String text) {
 
 //Create a placeholder window for a phone call.
 void TextHandler::createPhoneWindow() {
+	const MenuList phone_menu = getMenu(MENU_INDEX_RADIO_PHONE_MENU, parameter_list->locale);
+
 	clearAllText();
-	AIData phone_header = getTextMessage("In Call", 0x0, 0x0);
-	AIData phone_option = getTextMessage("Phone Menu", 0xB, 0x0);
-	AIData end_option = getTextMessage("End", 0xB, 0x1);
+	AIData phone_header = getTextMessage(phone_menu.title, 0x0, 0x0);
+	AIData phone_option = getTextMessage(phone_menu.getLocalEntry(MENU_INDEX_RADIO_PHONE_MENU_PHONE_MENU), 0xB, 0x0);
+	AIData end_option = getTextMessage(phone_menu.getLocalEntry(MENU_INDEX_RADIO_PHONE_MENU_END), 0xB, 0x1);
 	
 	end_option.data[1] |= 0x10;
 	
 	ai_handler->writeAIData(&phone_header, parameter_list->computer_connected);
 	ai_handler->writeAIData(&phone_option, parameter_list->computer_connected);
 	ai_handler->writeAIData(&end_option, parameter_list->computer_connected);
+
+	uint8_t phone_allow_data[] = {0x40, 0x1, 0xC8};
+	AIData phone_allow_msg(sizeof(phone_allow_data), ID_RADIO, ID_NAV_COMPUTER, phone_allow_data);
+	ai_handler->writeAIData(&phone_allow_msg, parameter_list->computer_connected);
 }
 
 //Write the radio-handling menu to screen.

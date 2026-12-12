@@ -1,11 +1,14 @@
 #include "CAN_Handler.h"
+#include "mcp2515.h"
 
-BCAN_Handler::BCAN_Handler(AIBusHandler* ai_handler,
+BCAN_Handler::BCAN_Handler(EnAIBusHandler* ai_handler,
 							ParameterList* parameter_list,
+							void(*wake_function)(),
 							const uint8_t b_cs_pin,
 							const uint8_t imid_cs_pin,
 							const uint8_t rls_cs_pin,
-							const uint8_t f_cs_pin) :
+							const uint8_t f_cs_pin,
+							const int8_t reset_pin) :
 	bcan_2515(b_cs_pin),
 	imid_2515(imid_cs_pin),
 	rls_2515(rls_cs_pin),
@@ -13,6 +16,9 @@ BCAN_Handler::BCAN_Handler(AIBusHandler* ai_handler,
 	menu_handler(ai_handler, parameter_list) {
 	this->ai_handler = ai_handler;
 	this->parameter_list = parameter_list;
+
+	this->wake = wake_function;
+	this->reset_pin = reset_pin;
 	
 	auto_stop = false;
 	econ_mode = false;
@@ -50,6 +56,13 @@ BCAN_Handler::BCAN_Handler(AIBusHandler* ai_handler,
 
 //Initialize the MCP2515.
 void BCAN_Handler::init() {
+	if(reset_pin >= 0) {
+		digitalWrite(reset_pin, LOW);
+		delay(20);
+		digitalWrite(reset_pin, HIGH);
+	}
+	delay(5);
+
 	bcan_2515.reset();
 	bcan_2515.setBitrate(CAN_125KBPS);
 	bcan_2515.setNormalMode();
@@ -65,6 +78,8 @@ void BCAN_Handler::init() {
 	fcan_2515.reset();
 	fcan_2515.setBitrate(CAN_500KBPS);
 	fcan_2515.setNormalMode();
+
+	delay(50);
 }
 
 //Interpret an AIBus message. Return whether the message is relevant.
@@ -73,7 +88,7 @@ bool BCAN_Handler::handleAIBus(AIData* ai_msg) {
 		const uint8_t command = ai_msg->data[1];
 		if(command == 0x45) { //Settings menu request.
 			if(menu_handler.getActiveMenu() != ACTIVE_MENU_SETTINGS_MAIN) 
-				menu_handler.createMainSettingsMenu();
+				menu_handler.createMainSettingsMenu(light_sensor_connected || rain_sensor_connected);
 			return true;
 		} else if(command == 0x60) { //Option selected.
 			handleSelection((*ai_msg)[2]);
@@ -85,13 +100,83 @@ bool BCAN_Handler::handleAIBus(AIData* ai_msg) {
 
 			if(command == 0x55) {
 				if(request.equalsIgnoreCase("SETTINGS"))
-					menu_handler.createMainSettingsMenu();
+					menu_handler.createMainSettingsMenu(light_sensor_connected || rain_sensor_connected);
 				else if(request.equalsIgnoreCase("DEVSET"))
 					menu_handler.createSecretMenu();
 			} else {
-				const bool open = command == 0x57;
-				
+				const bool send_name = command == 0x57;
+				if(send_name) {
+					String menu_name = "";
+					if(request.equalsIgnoreCase("SETTINGS")) {
+						const MenuList menu = getMenu(MENU_INDEX_SETTINGS_MAIN, parameter_list->locale);
+						menu_name = menu.title;
+					} else if(request.equalsIgnoreCase("DEVSET")) {
+						const MenuList menu = getMenu(MENU_INDEX_SECRET_MAIN, parameter_list->locale);
+						menu_name = menu.title;
+					}
+
+					if(menu_name.length() > 0) {
+						AIData reply_msg(2+menu_name.length(), ID_CANSLATOR, ai_msg->sender);
+						reply_msg[0] = 0x2B;
+						reply_msg[1] = 0x57;
+						for(int i=0;i<menu_name.length();i+=1)
+							reply_msg[i+2] = uint8_t(menu_name[i]);
+
+						ai_handler->writeAIData(&reply_msg);
+					}
+				} else {
+					bool exists = false;
+					if(request.equalsIgnoreCase("SETTINGS") || request.equals("DEVSET"))
+						exists = true;
+
+					if(exists) {
+						uint8_t reply_data[] = {0x2B, 0x56};
+						AIData reply_msg(sizeof(reply_data), ID_CANSLATOR, ai_msg->sender, reply_data);
+						ai_handler->writeAIData(&reply_msg);
+					}
+				}
 			}
+			return true;
+		} else if(command == 0x40) { //Menu exit.
+			if(menu_handler.getActiveMenu() == ACTIVE_MENU_NONE)
+				return false;
+
+			switch(menu_handler.getActiveMenu()) {
+			case ACTIVE_MENU_SECRET_MAIN:
+			case ACTIVE_MENU_SETTINGS_MAIN:
+				{
+					uint8_t close_data[] = {0x2B, 0x40};
+					AIData close_msg(sizeof(close_data), ID_CANSLATOR, ID_NAV_COMPUTER, close_data);
+					ai_handler->writeAIData(&close_msg);
+				}
+				menu_handler.setActiveMenu(ACTIVE_MENU_NONE);
+				break;
+			case ACTIVE_MENU_SETTINGS_LIGHTING:
+			case ACTIVE_MENU_SETTINGS_DOORS:
+			case ACTIVE_MENU_SETTINGS_COMFORT_CONVENIENCE:
+			case ACTIVE_MENU_SETTINGS_HEADLIGHT_INTEGRATION:
+			case ACTIVE_MENU_SETTINGS_AMBIENT_LIGHTING:
+				menu_handler.createMainSettingsMenu(light_sensor_connected || rain_sensor_connected);
+				break;
+			case ACTIVE_MENU_SETTINGS_INTERIOR_LIGHT_DIMMING:
+			case ACTIVE_MENU_SETTINGS_HEADLIGHT_AUTO_OFF:
+			case ACTIVE_MENU_SETTINGS_AUTO_SENSITIVITY:
+				menu_handler.createLightingMenu(light_sensor_present || rain_sensor_present, light_sensor_connected);
+				break;
+			case ACTIVE_MENU_SETTINGS_AUTO_LOCK:
+			case ACTIVE_MENU_SETTINGS_LOCK_MODE:
+			case ACTIVE_MENU_SETTINGS_AUTO_UNLOCK:
+			case ACTIVE_MENU_SETTINGS_SECURITY_RELOCK:
+				sendMenuRequestMessage(0x10, 4);
+				break;
+			case ACTIVE_MENU_SECRET_TRIM:
+			case ACTIVE_MENU_SECRET_TRANSMISSION:
+			case ACTIVE_MENU_SECRET_ADDITIONAL_OPTIONS:
+				menu_handler.createSecretMenu();
+				break;
+			}
+
+			return true;
 		}
 	} else if(ai_msg->l >= 2 && ai_msg->data[0] == 0x4A && ai_msg->data[1] == 0x18) { //Add this device to the broadcast list.
 		bool device_exists = false;
@@ -128,7 +213,7 @@ bool BCAN_Handler::getInteriorLightsOn() {
 
 //Get the ambient light brightness.
 uint8_t BCAN_Handler::getBrightness() {
-	return brightness >= 0x16 ? 255 : brightness*11;
+	return night_mode ? (brightness >= 0x16 ? 255 : brightness*6) : (brightness >= 0x16 ? 255 : brightness*11);
 }
 
 //Get whether the left signal is on.
@@ -144,20 +229,32 @@ bool BCAN_Handler::getRightSignalOn() {
 //Read a CAN frame.
 void BCAN_Handler::readCANMessage() {
 	struct can_frame can_msg;
-	elapsedMillis can_timer = 300;
+	elapsedMillis can_timer;
 	bool first_can = false;
+	int can_status;
 
 	do {
-		if(can_timer < 300)
-			ai_handler->cachePending(ID_CANSLATOR);
+		ai_handler->cacheAllPending();
 
-		if(bcan_2515.readMessage(&can_msg) == MCP2515::ERROR_OK) {
+		can_status = bcan_2515.readMessage(&can_msg);
+		if(can_status == MCP2515::ERROR_OK) {
 			if(!first_can) {
 				first_can = true;
 				can_timer = 0;
 			}
 
+			wake();
+			parameter_list->power_on = true;
 			last_can_msg = 0;
+
+			if((can_msg.can_id&0xFF) == 0x72 || (can_msg.can_id&0xFF) == 0x74) {
+				light_sensor_present = true;
+				if((can_msg.can_id&0xFF) == 0x74)
+					rain_sensor_present = true;
+			} else if((can_msg.can_id&0xFF) == 0x10)
+				micu_present = true;
+			else if((can_msg.can_id&0xFF) == 0x90)
+				kau_present = true;
 
 			if(can_msg.can_id == BCAN_ID_KEYPOS && can_msg.can_dlc == 5) { //Key position main, brake lights, signal lights.
 				const uint8_t last_key = parameter_list->key_pos;
@@ -178,7 +275,7 @@ void BCAN_Handler::readCANMessage() {
 						writeAIBusDoorMessage();
 				}
 
-				parameter_list->power_on = parameter_list->key_pos != 0 || (parameter_list->doors_open&0xC) != 0 || last_can_msg < CAN_TIMER;
+				parameter_list->power_on |= parameter_list->key_pos != 0 || (parameter_list->doors_open&0xC) != 0 || last_can_msg < CAN_TIMER;
 				
 				if(parameter_list->key_pos != 0)
 					parameter_list->switched_on = true;
@@ -195,13 +292,18 @@ void BCAN_Handler::readCANMessage() {
 					light_state.data.left_turn = left_signal_illum;
 					light_state.data.right_turn = right_signal_illum;
 					writeAIBusLightMessage(0xFF);
+					if(parameter_list->computer_connected)
+						writeAIBusLightMessage(ID_NAV_COMPUTER);
 
 					aux_light_controller->setLeftTurn(left_signal_illum);
 					aux_light_controller->setRightTurn(right_signal_illum);
 				}
 
-				if(last_brake_lights != brake_light_on || last_hazard != hazard_on)
+				if(last_brake_lights != brake_light_on || last_hazard != hazard_on) {
 					writeAIBusSignalMessage();
+					if(parameter_list->computer_connected)
+						writeAIBusSignalMessage(ID_NAV_COMPUTER);
+				}
 				
 			} else if(can_msg.can_id == BCAN_ID_GEAR && can_msg.can_dlc == 5) { //Engine running, e-brake and gear.
 				const uint16_t last_gear = honda_gear;
@@ -219,6 +321,8 @@ void BCAN_Handler::readCANMessage() {
 
 				if(e_brake != last_ebrake) {
 					writeAIBusSignalMessage();
+					if(parameter_list->computer_connected)
+						writeAIBusSignalMessage(ID_NAV_COMPUTER);
 
 					if(!e_brake && !light_state.data.parking && parameter_list->drl_setting != DRL_SETTING_OFF) {
 						ext_drl_on = true;
@@ -226,6 +330,8 @@ void BCAN_Handler::readCANMessage() {
 
 						light_state.data.drl = true;
 						writeAIBusLightMessage(0xFF);
+						if(parameter_list->computer_connected)
+							writeAIBusLightMessage(ID_NAV_COMPUTER);
 					}
 				}
 
@@ -239,7 +345,7 @@ void BCAN_Handler::readCANMessage() {
 				parameter_list->doors_open &= ~0xA;
 				parameter_list->doors_open |= (can_msg.data[0]&0xA0)>>4;
 
-				parameter_list->power_on = parameter_list->key_pos != 0 || (parameter_list->doors_open&0xC) != 0 || last_can_msg < CAN_TIMER;;
+				parameter_list->power_on |= parameter_list->key_pos != 0 || (parameter_list->doors_open&0xC) != 0 || last_can_msg < CAN_TIMER;;
 
 				if(parameter_list->doors_open != last_door)
 					writeAIBusDoorMessage();
@@ -249,7 +355,7 @@ void BCAN_Handler::readCANMessage() {
 				parameter_list->doors_open &= ~0x5;
 				parameter_list->doors_open |= (can_msg.data[0]&0x50)>>4;
 
-				parameter_list->power_on = parameter_list->key_pos != 0 || (parameter_list->doors_open&0xC) != 0 || last_can_msg < CAN_TIMER;
+				parameter_list->power_on |= parameter_list->key_pos != 0 || (parameter_list->doors_open&0xC) != 0 || last_can_msg < CAN_TIMER;
 
 				if(parameter_list->doors_open != last_door)
 					writeAIBusDoorMessage();
@@ -275,7 +381,7 @@ void BCAN_Handler::readCANMessage() {
 					writeAIBusBrightnessMessage();
 					
 					if(int_light_controller != nullptr) {
-						const uint8_t abs_brightness = brightness >= 0x16 ? 255 : brightness*11;
+						const uint8_t abs_brightness = getBrightness();
 						int_light_controller->DigitalPotSetWiperPosition(0, abs_brightness);
 						int_light_controller->DigitalPotSetWiperPosition(1, abs_brightness*parameter_list->ambient_light_brightness/255);
 					}
@@ -320,8 +426,11 @@ void BCAN_Handler::readCANMessage() {
 				light_state.data.right_turn = right_signal_illum;
 				light_state.data.high_beam = high_beam;
 
-				if(last_state.raw[0] != light_state.raw[0] || last_state.raw[1] != light_state.raw[1])
+				if(last_state.raw[0] != light_state.raw[0] || last_state.raw[1] != light_state.raw[1]) {
 					writeAIBusLightMessage(0xFF);
+					if(parameter_list->computer_connected)
+						writeAIBusLightMessage(ID_NAV_COMPUTER);
+				}
 
 				if(last_tail != tail)
 					aux_light_controller->setTail(tail);
@@ -355,6 +464,8 @@ void BCAN_Handler::readCANMessage() {
 
 				if(last_left_signal_on != left_signal_on || last_right_signal_on != right_signal_on) {
 					writeAIBusSignalMessage();
+					if(parameter_list->computer_connected)
+						writeAIBusSignalMessage(ID_NAV_COMPUTER);
 
 					if(parameter_list->drl_setting == DRL_SETTING_WINK && !(parameter_list->parking_light_drl ? (light_state.data.low_beam || light_state.data.parking) : light_state.data.low_beam)) {
 						parameter_list->left_drl_on = !left_signal_on;
@@ -392,7 +503,10 @@ void BCAN_Handler::readCANMessage() {
 				vehicle_speed = can_msg.data[0];
 
 				if(vehicle_speed != last_speed) {
+					const bool computer_connected = parameter_list->computer_connected;
 					writeAIBusSpeedMessage(0xFF);
+					if(computer_connected)
+						writeAIBusSpeedMessage(ID_NAV_COMPUTER);
 
 					if(parameter_list->special_trim == TRIM_HYBRID) {
 						if(vehicle_speed > 0) {
@@ -400,19 +514,27 @@ void BCAN_Handler::readCANMessage() {
 								hybrid_status.raw[0] = 0;
 								hybrid_status.data.engine_to_wheels = true;
 								writeAIBusHybridStatusMessage();
+								if(computer_connected)
+									writeAIBusHybridStatusMessage(ID_NAV_COMPUTER);
 							} else if(hybrid_status.data.engine_to_motor && hybrid_status.data.motor_to_bat) { //Engine to motor and battery.
 								hybrid_status.data.engine_to_wheels = true;
 								writeAIBusHybridStatusMessage();
+								if(computer_connected)
+									writeAIBusHybridStatusMessage(ID_NAV_COMPUTER);
 							}
 						} else {
 							if(hybrid_status.data.engine_to_wheels && !hybrid_status.data.motor_to_bat) { //Engine to wheels but not battery.
 								hybrid_status.raw[0] = 0;
 								hybrid_status.data.engine_to_motor = true;
 								writeAIBusHybridStatusMessage();
+								if(computer_connected)
+									writeAIBusHybridStatusMessage(ID_NAV_COMPUTER);
 							} else if(hybrid_status.data.engine_to_wheels && hybrid_status.data.motor_to_bat) { //Engine to wheels and battery.
 								hybrid_status.data.engine_to_wheels = false;
 								hybrid_status.data.engine_to_motor = true;
 								writeAIBusHybridStatusMessage();
+								if(computer_connected)
+									writeAIBusHybridStatusMessage(ID_NAV_COMPUTER);
 							}
 						}
 					}
@@ -427,11 +549,11 @@ void BCAN_Handler::readCANMessage() {
 				const uint16_t last_range = range;
 				const bool last_range_miles = range_miles;
 
-				honda_fahrenheit = (can_msg.data[0]&0x2) != 0;
+				honda_fahrenheit = (can_msg.data[0]&0x20) != 0;
 				honda_temp = can_msg.data[2];
 
 				range_miles = (can_msg.data[0]&0x80) != 0;
-				range = ((can_msg.data[0]&0x7) << 8) | can_msg.data[1];
+				range = (uint16_t(can_msg.data[0]&0x7) << 8) | can_msg.data[1];
 
 				if((parameter_list->display_celsius && !honda_fahrenheit) || (!parameter_list->display_celsius && honda_fahrenheit)) {
 					outside_temp = (honda_temp - 0x28)*10;
@@ -453,11 +575,17 @@ void BCAN_Handler::readCANMessage() {
 						outside_temp = (outside_temp/10)*10;
 				}
 				
-				if(last_honda_temp != honda_temp || last_fahrenheit != honda_fahrenheit || last_temp != outside_temp)
+				if(last_honda_temp != honda_temp || last_fahrenheit != honda_fahrenheit || last_temp != outside_temp) {
 					writeAIBusTempMessage(0xFF);
+					if(parameter_list->computer_connected)
+						writeAIBusTempMessage(ID_NAV_COMPUTER);
+				}
 
-				if(last_range_miles != range_miles || last_range != range)
+				if(last_range_miles != range_miles || last_range != range) {
 					writeAIBusRangeMessage();
+					if(parameter_list->computer_connected)
+						writeAIBusRangeMessage(ID_NAV_COMPUTER);
+				}
 
 				parameter_list->display_miles = range_miles;
 			} else if(can_msg.can_id == BCAN_ID_AC_AUTOSTOP && can_msg.can_dlc == 4) { //A/C operation and auto stop.
@@ -466,14 +594,20 @@ void BCAN_Handler::readCANMessage() {
 				this->electric_ac_power = (can_msg.data[0] << 8) | can_msg.data[1];
 				this->auto_stop = (can_msg.data[3]&0x80) != 0;
 
-				if(this->auto_stop != last_auto_stop)
+				if(this->auto_stop != last_auto_stop) {
 					writeAIBusAutoStopMessage();
+					if(parameter_list->computer_connected)
+						writeAIBusAutoStopMessage(ID_NAV_COMPUTER);
+				}
 			} else if(can_msg.can_id == BCAN_ID_COOLANT && can_msg.can_dlc == 4) { //Coolant temperature.
 				const uint8_t last_temp = coolant_temp;
 				coolant_temp = can_msg.data[0];
 
-				if(last_temp != coolant_temp)
+				if(last_temp != coolant_temp) {
 					writeAIBusCoolantTempMessage(0xFF);
+					if(parameter_list->computer_connected)
+						writeAIBusCoolantTempMessage(ID_NAV_COMPUTER);
+				}
 			} else if(can_msg.can_id == BCAN_ID_HYBRID_SYSTEM && can_msg.can_dlc == 7) { //Hybrid status.
 				if(parameter_list->special_trim == TRIM_HYBRID) { // @ TODO: This message may mean something different in other trims.
 					const uint8_t last_hybrid_status = hybrid_status.raw[0], last_hybrid_battery = hybrid_battery, last_charge_assist = charge_assist;
@@ -495,13 +629,13 @@ void BCAN_Handler::readCANMessage() {
 						break;
 					case 0x4: //Engine only.
 						if(vehicle_speed > 0)
-							hybrid_status.data.engine_to_motor = true;
+							hybrid_status.data.engine_to_wheels = true;
 						else
-						 	hybrid_status.data.engine_to_wheels = true;
+						 	hybrid_status.data.engine_to_motor = true;
 						break;
 					case 0x5: //Engine charging battery.
 						hybrid_status.data.engine_to_motor = true;
-						hybrid_status.data.bat_to_motor = true;
+						hybrid_status.data.motor_to_bat = true;
 						if(vehicle_speed > 0)
 							hybrid_status.data.engine_to_wheels = true;
 						break;
@@ -515,19 +649,31 @@ void BCAN_Handler::readCANMessage() {
 					switch(can_msg.data[2]&0xF) {
 					case 0x1:
 					case 0x3:
-						charge_assist = 0x7F + (can_msg.data[1]&0xF);
-						break;
 					case 0x2:
 					case 0x5:
-						charge_assist = 0x7F + (0xF - can_msg.data[1]&0xF); // @TODO: Check.
+						{
+							const int charge_add = (int(can_msg.data[1]) - 0x80)*9;
+							const int total_charge = 0x7F + charge_add;
+							if(total_charge >= 0 && total_charge <= 0xFF)
+								charge_assist = total_charge;
+							else if(total_charge < 0)
+								charge_assist = 0;
+							else if(total_charge > 0xFF)
+								charge_assist = 0xFF;
+							else
+								charge_assist = 0x7F;
+						}
 						break;
 					default:
 						charge_assist = 0x7F;
 						break;
 					}
 
-					if(hybrid_init && (hybrid_status.raw[0] != last_hybrid_status || hybrid_battery != last_hybrid_battery || charge_assist != last_charge_assist))
+					if(hybrid_init && (hybrid_status.raw[0] != last_hybrid_status || hybrid_battery != last_hybrid_battery || charge_assist != last_charge_assist)) {
 						writeAIBusHybridStatusMessage();
+						if(parameter_list->computer_connected)
+							writeAIBusHybridStatusMessage(ID_NAV_COMPUTER);
+					}
 				}
 			} else if(can_msg.can_id == BCAN_ID_AVG_ECONOMY && can_msg.can_dlc == 8) { //Average economy.
 				const bool last_mpg = economy_mpg;
@@ -542,7 +688,11 @@ void BCAN_Handler::readCANMessage() {
 
 				if(last_current_economy != current_economy || last_mpg != economy_mpg) {
 					writeAIBusAverageEconomyMessage();
+					if(parameter_list->computer_connected)
+						writeAIBusAverageEconomyMessage(ID_NAV_COMPUTER);
 				}
+			} else if((can_msg.can_id & (~uint32_t(0xFFFF))) == BCAN_ID_CAR_MENU && can_msg.can_dlc == 3) {
+				handleMenuReplyMessage(&can_msg);
 			}
 
 			if(can_msg.can_id == BCAN_ID_TEMP_RANGE && can_msg.can_dlc >= 3) { //Temperature message. Forward to IMID.
@@ -563,14 +713,39 @@ void BCAN_Handler::readCANMessage() {
 
 			imid_2515.sendMessage(&can_msg);
 			rls_2515.sendMessage(&can_msg);
-		} else if(last_can_msg >= CAN_TIMER && parameter_list->key_pos == 0 && (parameter_list->doors_open&0xC) == 0)
-			parameter_list->power_on = false;
+		} else if(can_status != MCP2515::ERROR_NOMSG) {
+			wake();
+			parameter_list->power_on = true;
+
+			AIData test_msg(3, ID_CANSLATOR, 0xFF);
+			test_msg[0] = 0xA1;
+			test_msg[1] = 0xFF;
+			test_msg[2] = can_status;
+			ai_handler->writeAIData(&test_msg, false);
+
+			bcan_2515.clearMERR();
+			bcan_2515.clearERRIF();
+			bcan_2515.clearRXnOVR();
+			bcan_2515.clearRXnOVRFlags();
+
+			bcan_2515.setBitrate(CAN_125KBPS);
+			bcan_2515.setNormalMode();
+
+			delay(100);
+			//can_timer = 0;
+			ai_handler->cacheAllPending();
+		}
 
 		forwardIMIDMessage();
 		forwardRLSMessage();
-	} while(can_timer < 300);
 
-	forwardIMIDMessage();
+		if(last_can_msg >= CAN_TIMER && parameter_list->key_pos == 0 && (parameter_list->doors_open&0xC) == 0) {
+			parameter_list->power_on = false;
+			break;
+		}
+	} while(can_timer < 300 && can_status != MCP2515::ERROR_NOMSG);
+
+	//forwardIMIDMessage();
 }
 
 //Set the wiper timer.
@@ -758,10 +933,10 @@ void BCAN_Handler::writeAIBusKeyMessage(const uint8_t receiver) {
 	if(receiver != ID_NAV_COMPUTER) {
 		key_data[0] = 0xA1;
 		key_data[1] = 0x2;
-		key_data[2] = parameter_list->key_pos;
+		key_data[2] = parameter_list->key_pos | (parameter_list->pushbutton ? 0x20 : 0x0);
 	} else {
 		key_data[0] = 0x2;
-		key_data[1] = parameter_list->key_pos;
+		key_data[1] = parameter_list->key_pos | (parameter_list->pushbutton ? 0x20 : 0x0);
 	}
 
 	AIData key_msg(sizeof(key_data), ID_CANSLATOR, receiver, key_data);
@@ -788,7 +963,7 @@ void BCAN_Handler::writeAIBusDoorMessage(const uint8_t receiver) {
 
 //Write the brightness state message.
 void BCAN_Handler::writeAIBusBrightnessMessage(const uint8_t receiver) {
-	const uint8_t brightness_norm = brightness >= 0x16 ? 255 : brightness*11;
+	const uint8_t brightness_norm = getBrightness();
 	const uint8_t light_byte = (night_mode ? 0x80 : 0x0) | (lights_on ? 0x1 : 0x0);
 
 	uint8_t light_data[] = {0xA1, 0x10, brightness_norm, light_byte};
@@ -908,7 +1083,7 @@ void BCAN_Handler::writeAIBusRangeMessage(const uint8_t receiver) {
 	range_msg[2] = 0x7;
 	range_msg[3] = range_config.raw[0];
 	for(int i=0;i<bytes;i+=1)
-		range_msg[i+4] = (range<<(8*(bytes-i-1)))&0xFF;
+		range_msg[i+4] = (range>>(8*(bytes-i-1)))&0xFF;
 
 	ai_handler->writeAIData(&range_msg, receiver != 0xFF);
 }
@@ -953,7 +1128,7 @@ void BCAN_Handler::writeAIBusAutoStopMessage(const uint8_t receiver) {
 
 //Write the hybrid system handshake.
 void BCAN_Handler::writeAIBusHybridHandshake(const uint8_t receiver) {
-	uint8_t hybrid_data[] = {0xA1, 0x33, 0x1, 0x12, 0x30};
+	uint8_t hybrid_data[] = {0xA1, 0x33, 0x1, 0x10 | (parameter_list->transmission == TRANS_HYBRID_DD ? 0x3 : 0x2), 0x30};
 	AIData hybrid_msg(sizeof(hybrid_data), ID_CANSLATOR, receiver, hybrid_data);
 	ai_handler->writeAIData(&hybrid_msg, receiver != 0xFF);
 
@@ -977,6 +1152,8 @@ void BCAN_Handler::forwardIMIDMessage() {
 		bcan_2515.sendMessage(&can_msg);
 		rls_2515.sendMessage(&can_msg);
 		
+		wake();
+		parameter_list->power_on = true;
 		last_can_msg = 0;
 	}
 }
@@ -987,10 +1164,17 @@ void BCAN_Handler::forwardRLSMessage() {
 	if(rls_2515.readMessage(&can_msg) != MCP2515::ERROR_OK)
 		return;
 
-	light_sensor_connected = true;
+	wake();
+	parameter_list->power_on = true;
 
-	if((can_msg.can_id&0xFF) == 0x74)
-		rain_sensor_connected = true;
+	if((can_msg.can_id&0xFF) == 0x72 || (can_msg.can_id&0xFF) == 0x74) {
+		light_sensor_connected = true;
+		light_sensor_present = true;
+		if((can_msg.can_id&0xFF) == 0x74) {
+			rain_sensor_connected = true;
+			rain_sensor_present = true;
+		}
+	}
 
 	if((can_msg.can_id&0xFFFFFF00) == (BCAN_ID_RAINSENSOR&0xFFFFFF00)) { //Rain sensor function.
 		if(can_msg.can_dlc >= 1 && (can_msg.data[0]&0xE0) != 0) {
@@ -1020,12 +1204,94 @@ void BCAN_Handler::forwardRLSMessage() {
 			if((can_msg.data[0]&0xC) == 0)
 				can_msg.data[0] |= 0x14;
 		}
+	} else if((can_msg.can_id & (~uint32_t(0xFFFF))) == BCAN_ID_CAR_MENU && (can_msg.can_id&0xFF00) == 0x55 && can_msg.can_dlc == 3) {
+		handleMenuReplyMessage(&can_msg);
 	}
 
 	bcan_2515.sendMessage(&can_msg);
 	imid_2515.sendMessage(&can_msg);
 
 	last_can_msg = 0;
+}
+
+//Send a menu request message.
+void BCAN_Handler::sendMenuRequestMessage(const uint8_t module, const uint8_t menu) {
+	can_frame menu_request;
+	menu_request.can_id = BCAN_ID_CAR_MENU | 0x55 | (uint16_t(module) << 8);
+	menu_request.can_dlc = 2;
+	menu_request.data[0] = 0x0;
+	menu_request.data[1] = menu;
+
+	broadcastBCAN(&menu_request);
+
+	wait_menu.menu = menu;
+	wait_menu.module = module;
+}
+
+//Process a menu reply message.
+void BCAN_Handler::handleMenuReplyMessage(can_frame *can_msg) {
+	if((can_msg->can_id & (~uint32_t(0xFFFF))) != BCAN_ID_CAR_MENU || can_msg->can_dlc != 3)
+		return;
+
+	const uint8_t module = can_msg->can_id&0xFF, mode = can_msg->data[1];
+
+	if(wait_menu.module == module && mode == wait_menu.menu) {
+		const int value = can_msg->data[2];
+		switch(module) {
+		case 0x72: //LS
+		case 0x74: //RLS
+			switch(mode) {
+			case 1: //Auto light sensitivity.
+				menu_handler.createAutoLightSensitivityMenu(value - 1);
+				break;
+			}
+			break;
+		case 0x10: //MICU
+			switch(mode) {
+			case 0x1: //Auto door lock.
+				menu_handler.createAutoDoorLockMenu(value);
+				break;
+			case 0x3: //Door lock mode.
+				menu_handler.createDoorLockModeMenu(value);
+				break;
+			case 0x4: //Keyless lock acknowledgment.
+				keyless_relock = value == 0;
+				menu_handler.createDoorMenu(value == 0);
+				break;
+			case 0x5: //Security relock timer.
+				menu_handler.createSecurityRelockMenu(value);
+				break;
+			case 0x6: //Interior light dimming time.
+				menu_handler.createInteriorLightDimmingMenu(value);
+				break;
+			case 0x8: //Auto headlight off time.
+				menu_handler.createHeadlightAutoOffMenu(value);
+				break;
+			case 0x19: //Auto door unlock.
+				menu_handler.createAutoUnlockMenu(value);
+				break;
+			}
+			break;
+		}
+
+		if(can_msg->data[0] == 0xC0) {
+			//TODO: This?
+			wait_menu.module = 0;
+			wait_menu.menu = 0;
+		}
+	}
+}
+
+//Select an item in an OEM menu.
+void BCAN_Handler::makeCarMenuSelection(const uint8_t module, const uint8_t menu, const uint8_t selection) {
+	can_frame setting_request;
+	setting_request.can_id = BCAN_ID_CAR_MENU | 0x55 | (uint16_t(module) << 8);
+	setting_request.can_dlc = 3;
+	setting_request.data[0] = 0x40;
+	setting_request.data[1] = menu;
+	setting_request.data[2] = selection;
+
+	broadcastBCAN(&setting_request);
 }
 
 //Get the headlight-temperature integration limit temp.
@@ -1064,18 +1330,6 @@ void BCAN_Handler::setDRLs(const bool drl) {
 	}
 }
 
-//Get the Honda CAN bus checksum.
-uint8_t getHondaNavChecksum(can_frame* can_msg) {
-	unsigned int chx = 0;
-
-	for(int i=0;i<can_msg->can_dlc - 1; i+=1) {
-		const uint8_t msn = (can_msg->data[i]&0xF0)>>8, lsn = can_msg->data[i]&0xF;
-		chx += msn + lsn;
-	}
-
-	return chx&0xF;
-}
-
 //Handle a menu selection.
 void BCAN_Handler::handleSelection(const uint8_t selection) {
 	const int selected = selection - 1;
@@ -1090,29 +1344,96 @@ void BCAN_Handler::handleSelection(const uint8_t selection) {
 			menu_handler.createComfortConvenienceMenu(light_sensor_connected, rain_sensor_connected);
 			break;
 		case MENU_INDEX_SETTINGS_MAIN_LIGHTING:
-			menu_handler.createLightingMenu(light_sensor_connected);
+			menu_handler.createLightingMenu(light_sensor_present || rain_sensor_present, light_sensor_connected);
+			break;
+		case MENU_INDEX_SETTINGS_MAIN_DOORS:
+			sendMenuRequestMessage(0x10, 4);
 			break;
 		case MENU_INDEX_SETTINGS_MAIN_AMBIENT_LIGHTING:
 			if(parameter_list->has_ambient_lighting)
 				menu_handler.createAmbientLightingMenu();
+			break;
 		default:
 			break;
 		}
 	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_LIGHTING) {
 		const MenuList menu = getMenu(MENU_INDEX_SETTINGS_LIGHTING, parameter_list->locale);
 		switch(menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_SETTINGS_LIGHTING_INTERIOR_TIME:
+			sendMenuRequestMessage(0x10, 0x6);
+			break;
+		case MENU_INDEX_SETTINGS_LIGHTING_AUTO_OFF_TIMER:
+			sendMenuRequestMessage(0x10, 0x8);
+			break;
 		case MENU_INDEX_SETTINGS_LIGHTING_AUTO_SENSITIVITY:
-			if(light_sensor_connected)
-				menu_handler.createAutoLightSensitivityMenu(0); //TODO: The actual value.
+			if(light_sensor_present || rain_sensor_present)
+				sendMenuRequestMessage(rain_sensor_present ? 0x74 : 0x72, 1);
 			break;
 		case MENU_INDEX_SETTINGS_LIGHTING_PARKING_LIGHTS:
-			parameter_list->parking_lights = !parameter_list->parking_lights;
-			menu_handler.createLightingMenu(light_sensor_connected);
-			setCanslatorSettings(parameter_list);
+			if(light_sensor_connected || rain_sensor_connected) {
+				parameter_list->parking_lights = !parameter_list->parking_lights;
+				menu_handler.createLightingMenu(light_sensor_present || rain_sensor_present, light_sensor_connected);
+				setCanslatorSettings(parameter_list);
+			}
 			break;
 		default:
 			break;
 		}
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_INTERIOR_LIGHT_DIMMING) {
+		makeCarMenuSelection(0x10, 6, 3 - selected);
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_HEADLIGHT_AUTO_OFF) {
+		int norm_selected = 60;
+		switch(selected) {
+		case 1:
+			norm_selected = 30;
+			break;
+		case 2:
+			norm_selected = 15;
+			break;
+		case 3:
+			norm_selected = 0;
+			break;
+		}
+		makeCarMenuSelection(0x10, 8, (uint8_t)norm_selected);
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_DOORS) {
+		const MenuList menu = getMenu(MENU_INDEX_SETTINGS_DOORS, parameter_list->locale);
+		switch(menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_SETTINGS_DOORS_AUTO_LOCK:
+			sendMenuRequestMessage(0x10, 1);
+			break;
+		case MENU_INDEX_SETTINGS_DOORS_LOCK_MODE:
+			sendMenuRequestMessage(0x10, 3);
+			break;
+		case MENU_INDEX_SETTINGS_DOORS_AUTO_UNLOCK:
+			sendMenuRequestMessage(0x10, 0x19);
+			break;
+		case MENU_INDEX_SETTINGS_DOORS_SECURITY_RELOCK:
+			sendMenuRequestMessage(0x10, 5);
+			break;
+		case MENU_INDEX_SETTINGS_DOORS_KEYLESS_ACK:
+			makeCarMenuSelection(0x10, 4, keyless_relock ? 1 : 0);
+			break;
+		}
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_AUTO_LOCK) {
+		makeCarMenuSelection(0x10, 1, (uint8_t)selected);
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_LOCK_MODE) {
+		makeCarMenuSelection(0x10, 3, 1-selected);
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_AUTO_UNLOCK) {
+		int norm_selected = 0;
+		switch(selected) {
+		case 1:
+			norm_selected = 1;
+			break;
+		case 2:
+			norm_selected = 4;
+			break;
+		case 3:
+			norm_selected = 6;
+			break;
+		}
+		makeCarMenuSelection(0x10, 0x19, uint8_t(norm_selected));
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_SECURITY_RELOCK) {
+		makeCarMenuSelection(0x10, 5, 3 - selected);
 	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SETTINGS_COMFORT_CONVENIENCE) {
 		const MenuList menu = getMenu(MENU_INDEX_SETTINGS_COMFORT_CONVENIENCE, parameter_list->locale);
 		switch(menu.getGlobalIndex(selected)) {
@@ -1134,5 +1455,124 @@ void BCAN_Handler::handleSelection(const uint8_t selection) {
 		default:
 			break;
 		}
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SECRET_MAIN) {
+		const MenuList menu = getMenu(MENU_INDEX_SECRET_MAIN, parameter_list->locale);
+		switch(menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_SECRET_MAIN_TRIM_OPTIONS:
+			menu_handler.createTrimMenu();
+			break;
+		case MENU_INDEX_SECRET_MAIN_TRANSMISSION:
+			menu_handler.createTransmissionMenu();
+			break;
+		case MENU_INDEX_SECRET_MAIN_ADDITIONAL_OPTIONS:
+			menu_handler.createAdditionalOptionsMenu();
+			break;
+		}
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SECRET_TRIM) {
+		bool reset_camera = false;
+		const bool last_hybrid = parameter_list->special_trim == TRIM_HYBRID;
+
+		const MenuList menu = getMenu(MENU_INDEX_TRIM_OPTIONS, parameter_list->locale);
+		switch(menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_TRIM_OPTIONS_NORMAL:
+		case MENU_INDEX_TRIM_OPTIONS_HYBRID:
+		case MENU_INDEX_TRIM_OPTIONS_SI:
+		case MENU_INDEX_TRIM_OPTIONS_NATURAL_GAS:
+			parameter_list->special_trim = (special_trim_t)selected;
+			hybrid_init = false;
+			menu_handler.createTrimMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		case MENU_INDEX_TRIM_OPTIONS_PUSHBUTTON:
+			parameter_list->pushbutton = !parameter_list->pushbutton;
+			menu_handler.createTrimMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		case MENU_INDEX_TRIM_OPTIONS_LWC:
+			parameter_list->has_lanewatch = !parameter_list->has_lanewatch;
+			reset_camera = true;
+			menu_handler.createTrimMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		case MENU_INDEX_TRIM_OPTIONS_BACKUP_CAMERA:
+			parameter_list->has_rearview_camera = !parameter_list->has_rearview_camera;
+			reset_camera = true;
+			menu_handler.createTrimMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		}
+
+		if(reset_camera) {
+			if(parameter_list->has_rearview_camera || parameter_list->has_lanewatch)
+				ai_handler->addID(ID_CAMERA);
+			else
+				ai_handler->removeID(ID_CAMERA);
+		}
+
+		if((parameter_list->special_trim == TRIM_HYBRID) != last_hybrid)
+			clearComputer();
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SECRET_TRANSMISSION) {
+		const transmission_t last_trans = parameter_list->transmission;
+
+		const MenuList menu = getMenu(MENU_INDEX_TRANSMISSION_OPTIONS, parameter_list->locale);
+		switch(menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_TRANSMISSION_OPTIONS_5AT:
+		case MENU_INDEX_TRANSMISSION_OPTIONS_CVT:
+		case MENU_INDEX_TRANSMISSION_OPTIONS_HYBRID_CVT:
+		case MENU_INDEX_TRANSMISSION_OPTIONS_HYBRID_DD:
+		case MENU_INDEX_TRANSMISSION_OPTIONS_5MT:
+		case MENU_INDEX_TRANSMISSION_OPTIONS_6MT:
+			parameter_list->transmission = (transmission_t)selected;
+			hybrid_init = false;
+			menu_handler.createTransmissionMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		}
+
+		if(parameter_list->transmission != last_trans)
+			clearComputer();
+	} else if(menu_handler.getActiveMenu() == ACTIVE_MENU_SECRET_ADDITIONAL_OPTIONS) {
+		const MenuList menu = getMenu(MENU_INDEX_ADDITIONAL_OPTIONS, parameter_list->locale);
+		switch(menu.getGlobalIndex(selected)) {
+		case MENU_INDEX_ADDITIONAL_OPTIONS_DRL_OFF:
+		case MENU_INDEX_ADDITIONAL_OPTIONS_DRL_WINK:
+		case MENU_INDEX_ADDITIONAL_OPTIONS_DRL_FULL:
+			parameter_list->drl_setting = (drl_setting_t)(selected - menu.getLocalIndex(MENU_INDEX_ADDITIONAL_OPTIONS_DRL_OFF));
+			menu_handler.createAdditionalOptionsMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		case MENU_INDEX_ADDITIONAL_OPTIONS_PARKING_DRL:
+			parameter_list->parking_light_drl = !parameter_list->parking_light_drl;
+			menu_handler.createAdditionalOptionsMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		case MENU_INDEX_ADDITIONAL_OPTIONS_AMBIENT_LIGHTING:
+			parameter_list->has_ambient_lighting = !parameter_list->has_ambient_lighting;
+			menu_handler.createAdditionalOptionsMenu();
+			setCanslatorSettings(parameter_list);
+			break;
+		}
 	}
+}
+
+//Clear the presence of the nav computer and re-ping it.
+void BCAN_Handler::clearComputer(const bool ping) {
+	parameter_list->computer_connected = false;
+	if(ping) {
+		uint8_t ping_data[] = {0x1};
+		AIData ping_msg(sizeof(ping_data), ID_CANSLATOR, ID_NAV_COMPUTER, ping_data);
+		ai_handler->writeAIData(&ping_msg, false);
+	}
+}
+
+//Get the Honda CAN bus checksum.
+uint8_t getHondaNavChecksum(can_frame* can_msg) {
+	unsigned int chx = 0;
+
+	for(int i=0;i<can_msg->can_dlc - 1; i+=1) {
+		const uint8_t msn = (can_msg->data[i]&0xF0)>>8, lsn = can_msg->data[i]&0xF;
+		chx += msn + lsn;
+	}
+
+	return chx&0xF;
 }

@@ -5,7 +5,7 @@
 #include <elapsedMillis.h>
 #include <Vector.h>
 
-#include "AIBus_Handler.h"
+#include "En_AIBus_Handler.h"
 #include "AIBus.h"
 #include "Parameter_List.h"
 #include "CAN_Menu_Handler.h"
@@ -42,10 +42,12 @@
 #define BCAN_ID_NAV_CURRENT_STREET 0x92F95E55
 #define BCAN_ID_NAV_NEXT_TURN 0x92F95C55
 
+#define BCAN_ID_CAR_MENU 0x96300000
+
 #define HEADLIGHT_TEMP_BUFFER 20 //Buffer for headlight temp hysteresis.
 
 #define REC_DEVICE_COUNT 16 //The number of devices that can query for status messages.
-#define CAN_TIMER 5000 //The amount of time to wait for new CAN messages before powering off.
+#define CAN_TIMER 20000 //The amount of time to wait for new CAN messages before powering off.
 
 enum aidf_nav_special_t : uint8_t {
 	AIDF_NAV_SPECIAL_NORMAL,
@@ -169,9 +171,14 @@ union hybrid_mode_t {
 	}
 };
 
+struct module_menu_t {
+	uint8_t module = 0;
+	uint8_t menu = 0;
+};
+
 class BCAN_Handler {
 public:
-	BCAN_Handler(AIBusHandler* ai_handler, ParameterList* parameter_list, const uint8_t b_cs_pin, const uint8_t imid_cs_pin, const uint8_t rls_cs_pin, const uint8_t f_cs_pin);
+	BCAN_Handler(EnAIBusHandler* ai_handler, ParameterList* parameter_list, void(*wake_function)(), const uint8_t b_cs_pin, const uint8_t imid_cs_pin, const uint8_t rls_cs_pin, const uint8_t f_cs_pin, const int8_t reset_pin);
 	void init();
 	void readCANMessage();
 
@@ -197,8 +204,9 @@ public:
 	void setNavNextTurn(const uint8_t entry_angle, const uint8_t exit_angle, const uint16_t roads_visible, const uint8_t step_num, const uint8_t special, String street_name);
 private:
 	MCP2515 bcan_2515, imid_2515, rls_2515, fcan_2515;
+	int8_t reset_pin = -1;
 
-	AIBusHandler* ai_handler;
+	EnAIBusHandler* ai_handler;
 	ParameterList* parameter_list;
 
 	AuxLightController* aux_light_controller = nullptr;
@@ -208,6 +216,8 @@ private:
 
 	uint8_t rec_device_list[REC_DEVICE_COUNT];
 	Vector<uint8_t> rec_device_vec;
+
+	module_menu_t wait_menu;
 	
 	//BCAN-derived variables:
 	bool auto_stop :1, econ_mode :1, e_brake :1, brightness_bar :1, lights_on:1, night_mode :1;
@@ -237,14 +247,19 @@ private:
 	uint8_t charge_assist = 0x7F, hybrid_battery = 0x0;
 	bool hybrid_init = false; //True if the hybrid handshake has been sent.
 
-	void broadcastBCAN(can_frame* can_msg);
-
 	//Queries:
 	bool light_sensor_connected = false; //True if a light sensor has been detected.
 	bool rain_sensor_connected = false; //True if a rain sensor has been detected.
+	bool light_sensor_present = false; //True if a light sensor has been detected on the main body CAN network or isolated RLS network.
+	bool rain_sensor_present = false; //True if a rain sensor has been detected on the main body CAN network or isolated RLS network.
 	bool headlight_on_temp = false; //True if the headlights have come on due to temperature.
 	int16_t headlight_temp_limit = 100; //The temperature at which headlights need to come on.
 	elapsedMillis* wiper_timer = nullptr; //External wiper timer.
+
+	bool micu_present = false; //True if the MICU has been detected.
+	bool kau_present = false; //True if the keyless access module has been detected.
+
+	bool keyless_relock = false;
 
 	//Combined AIBus:
 	void writeAIBusKeyMessage();
@@ -269,12 +284,20 @@ private:
 	void writeAIBusHybridStatusMessage(const uint8_t receiver = 0xFF);
 
 	//CAN message handling:
+	void broadcastBCAN(can_frame* can_msg);
+
 	void forwardIMIDMessage();
 	void forwardRLSMessage();
+
+	void sendMenuRequestMessage(const uint8_t module, const uint8_t menu);
+	void handleMenuReplyMessage(can_frame* can_msg);
+	void makeCarMenuSelection(const uint8_t module, const uint8_t menu, const uint8_t selection);
 
 	//Misc:
 	void calculateHeadlightTemperature();
 	void setDRLs(const bool drl);
+	void clearComputer(const bool ping = true);
+	void (*wake)();
 
 	//Menus:
 	void handleSelection(const uint8_t selection);

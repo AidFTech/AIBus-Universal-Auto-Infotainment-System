@@ -664,7 +664,6 @@ pub struct RdAudio {
 	bits: u16,
 	channels: u16,
 	send_header: bool,
-	send_compressed: bool,
 	send_zero: bool,
 }
 
@@ -711,7 +710,7 @@ impl RdAudio {
 			}
 		}
 
-		let mut this = RdAudio { process: process.unwrap(), sample: 48000, bits: 32, channels: 2, send_header: true, send_compressed: false, send_zero: false };
+		let mut this = RdAudio { process: process.unwrap(), sample: 48000, bits: 32, channels: 2, send_header: true, send_zero: false };
 		this.send_audio(&[]);
 
 		return Ok(this);
@@ -719,11 +718,6 @@ impl RdAudio {
 
 	///Send audio bytes.
 	pub fn send_audio(&mut self, data: &[u8]) {
-		if self.send_compressed {
-			self.send_compressed = false;
-			self.send_header = true;
-		}
-
 		let mut new_data = if self.send_header {
 			self.send_header = false;
 			get_wav_header(data.len(), self.sample, self.channels, self.bits)
@@ -761,29 +755,6 @@ impl RdAudio {
 		};*/
 		
 		//self.sink.append(source);
-		match self.process.stdin.as_ref() {
-			Some(mut child_stdin) => {
-				let _ = child_stdin.write(&new_data);
-			}
-			None => {
-
-			}
-		}
-	}
-
-	///Send compressed audio bytes.
-	pub fn send_compressed_audio(&mut self, data: &[u8]) {
-		if !self.send_compressed {
-			self.send_compressed = true;
-			self.send_header = true;
-		}
-
-		let mut new_data = Vec::new();
-
-		for d in data {
-			new_data.push(*d);
-		} 
-
 		match self.process.stdin.as_ref() {
 			Some(mut child_stdin) => {
 				let _ = child_stdin.write(&new_data);

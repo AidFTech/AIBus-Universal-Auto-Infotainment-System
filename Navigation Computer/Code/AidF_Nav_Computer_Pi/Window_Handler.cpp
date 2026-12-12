@@ -140,13 +140,40 @@ void Window_Handler::setActiveWindow(NavWindow* new_window, const bool delete_la
 
 	if(this->active_window != NULL && this->active_window != nullptr)
 		this->active_window->setActive(true);
+
+	if(attribute_list.debug && *attribute_list.timer > 1000) {
+		stringstream addr;
+		addr << active_window;
+		const string addr_string = "Active: " + addr.str();
+
+		addr = stringstream();
+		addr << last_window;
+
+		const string last_string = "Last: " + addr.str();
+
+		AIData addr_msg(2+addr_string.length(), ID_NAV_COMPUTER, 0xFF);
+		addr_msg[0] = 0xA1;
+		addr_msg[1] = 0xFF;
+		for(int i=0;i<addr_string.length();i+=1)
+			addr_msg[i+2] = addr_string[i];
+
+		AIData last_msg(2+last_string.length(), ID_NAV_COMPUTER, 0xFF);
+		last_msg[0] = 0xA1;
+		last_msg[1] = 0xFF;
+		for(int i=0;i<last_string.length();i+=1)
+			last_msg[i+2] = last_string[i];
+
+		attribute_list.aibus_handler->writeAIData(&last_msg, false);
+		attribute_list.aibus_handler->writeAIData(&addr_msg, false);
+	}
 }
 
 //Check the next window.
-void Window_Handler::checkNextWindow(NavWindow* misc_window, NavWindow* audio_window, NavWindow* phone_window, NavWindow* main_window) {
+void Window_Handler::checkNextWindow(NavWindow* audio_window, NavWindow* phone_window, NavWindow* main_window) {
 	const next_window_t next_window = attribute_list.next_window;
+	NavWindow* misc_window = nullptr;
 	
-	if(next_window != NEXT_WINDOW_NULL)
+	if(next_window != NEXT_WINDOW_NULL && active_window != nullptr)
 		this->active_window->exitWindow();
 
 	const bool delete_last = this->last_window != audio_window && this->last_window != phone_window && this->last_window != main_window;

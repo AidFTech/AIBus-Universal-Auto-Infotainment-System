@@ -11,7 +11,7 @@ NavMenu::NavMenu(AttributeList* attribute_list,
 							const uint8_t rows,
 							const bool loop,
 							std::string title) :
-							title_box(attribute_list->renderer, x, y, text_w, text_h*7/6, ALIGN_H_L, ALIGN_V_M, text_h, &attribute_list->color_profile->text) {
+							title_box(attribute_list->renderer, x, y, text_w*size/(rows > 0 ? rows : 1), text_h*7/6, ALIGN_H_L, ALIGN_V_M, text_h, &attribute_list->color_profile->text) {
 	this->attribute_list = attribute_list;
 	this->renderer = attribute_list->renderer;
 	
@@ -341,11 +341,16 @@ void NavMenu::navigateSelected(const int8_t direction) {
 	if(direction == NAV_DOWN || direction == NAV_UP) {
 		if(((!this->loop || ((last_selected-1)/this->rows)%2 != 1) && direction == NAV_DOWN) 
 			|| ((this->loop && ((last_selected-1)/this->rows)%2 == 1) && direction == NAV_UP)){ //Increment.
-			if((last_selected - 1)%this->rows < this->rows - 1) {
+			if((last_selected - 1)%this->rows < this->rows - 1 && last_selected < this->length) {
 				incrementSelected(false);
 				return;
 			} else {
 				uint16_t new_selected = last_selected - rows + 1;
+
+				if(new_selected > this->length)
+					new_selected = this->length;
+				if(new_selected <= 0)
+					new_selected = 1;
 				
 				while((items[new_selected - 1].compare("") == 0 || items[new_selected - 1].compare(" ") == 0) && new_selected < last_selected) 
 					new_selected += 1;
@@ -358,6 +363,12 @@ void NavMenu::navigateSelected(const int8_t direction) {
 				return;
 			} else {
 				uint16_t new_selected = last_selected + rows - 1;
+
+				if(new_selected > this->length)
+					new_selected = this->length;
+				if(new_selected <= 0)
+					new_selected = 1;
+
 				while((items[new_selected - 1].compare("") == 0 || items[new_selected - 1].compare(" ") == 0) && new_selected > last_selected) 
 					new_selected -= 1;
 					
@@ -425,6 +436,11 @@ void NavMenu::navigateSelected(const int8_t direction) {
 				new_selected = rows*((last_selected-1)/rows + 2) - ((new_selected-1)%rows);
 			}
 		}
+
+		if(new_selected > this->length)
+			new_selected = this->length;
+		if(new_selected <= 0)
+			new_selected = 1;
 
 		if(items[new_selected - 1].compare("") == 0 || items[new_selected - 1].compare(" ") == 0) {
 			uint16_t up_selected = new_selected, down_selected = new_selected;

@@ -59,8 +59,8 @@ protected:
 	bool use_ai_cache = false;
 
 	bool sendHandshakeAckMessage();
-	void sendIEAckMessage(const uint16_t recipient);
 	#ifndef HW_IEBUS
+	void sendIEAckMessage(const uint16_t recipient);
 	bool getIEAckMessage(const uint16_t sender);
 	bool getIEAckMessage(IE_Message* msg, const uint16_t sender);
 	bool getIEAckMessageStrict(const uint16_t sender);

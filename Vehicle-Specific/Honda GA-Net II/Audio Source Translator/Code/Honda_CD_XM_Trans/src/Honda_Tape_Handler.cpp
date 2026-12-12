@@ -86,7 +86,9 @@ void HondaTapeHandler::interpretTapeMessage(IE_Message* the_message, const bool 
 	if(the_message->l == 4) { //Handshake message.
 		if(the_message->data[0] == 0x1 && the_message->data[1] == 0x1) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(IE_ID_TAPE);
+			#endif
 
 			if(!this->parameter_list->first_tape) {
 				this->parameter_list->first_tape = true;
@@ -105,7 +107,9 @@ void HondaTapeHandler::interpretTapeMessage(IE_Message* the_message, const bool 
 			}
 		} else if(the_message->data[0] == 0x5 && the_message->data[2] == 0x2) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(IE_ID_TAPE);
+			#endif
 
 			/*while(handshake_timer < HANDSHAKE_WAIT) {
 				if(ie_driver->getInputOn() && ie_driver->readMessage(&new_msg, true, IE_ID_RADIO) == 0)
@@ -134,7 +138,9 @@ void HondaTapeHandler::interpretTapeMessage(IE_Message* the_message, const bool 
 		
 		if(tape_state != last_mode || direction_state != last_dir || track_state != last_track) {
 			ack = false;
+			#ifndef HW_IEBUS
 			sendIEAckMessage(the_message->sender);
+			#endif
 
 			const bool last_nr = nr_on;
 			
@@ -199,8 +205,10 @@ void HondaTapeHandler::interpretTapeMessage(IE_Message* the_message, const bool 
 		#endif
 	}
 	
+	#ifndef HW_IEBUS
 	if(ack)
 		sendIEAckMessage(the_message->sender);
+	#endif
 }
 
 //Interpret a tape AIBus message.
@@ -508,7 +516,7 @@ void HondaTapeHandler::sendTapeTextMessage() {
 		return;
 
 	if(!nr_timer_enabled) {
-		String imid_mode_msg = F("Tape ");
+		String imid_mode_msg = F("TAPE ");
 		if(((parameter_list->external_imid_char < 11 && tape_mode != TAPE_MODE_IDLE) || parameter_list->external_imid_lines > 1) && !imid_handler->getEstablished())
 			imid_mode_msg = F("");
 
@@ -516,12 +524,12 @@ void HondaTapeHandler::sendTapeTextMessage() {
 		
 		switch(tape_mode) {
 			case TAPE_MODE_PLAY:
-				imid_mode_msg += "Play";
+				imid_mode_msg += "PLAY";
 				header_mode_msg = "Play";
 				break;
 			case TAPE_MODE_REVSKIP:
 			case TAPE_MODE_REW:
-				imid_mode_msg += "Rew";
+				imid_mode_msg += "REW";
 				header_mode_msg = "Rew";
 				break;
 			case TAPE_MODE_FWDSKIP:
@@ -530,11 +538,11 @@ void HondaTapeHandler::sendTapeTextMessage() {
 				header_mode_msg = "FF";
 				break;
 			case TAPE_MODE_LOAD:
-				imid_mode_msg += "Load";
+				imid_mode_msg += "LOAD";
 				header_mode_msg = "Load";
 				break;
 			case TAPE_MODE_EJECT:
-				imid_mode_msg += "Eject";
+				imid_mode_msg += "EJECT";
 				header_mode_msg = "Eject";
 				break;
 		}
@@ -624,6 +632,7 @@ void HondaTapeHandler::sendTapeTextMessage() {
 			nr_mode_txt = "NR Off";
 
 		setNavHeader(nr_mode_txt);
+		nr_mode_txt.toUpperCase();
 
 		if(parameter_list->imid_connected) {
 			if(!imid_handler->writeIMIDTextMessage(nr_mode_txt))

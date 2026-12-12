@@ -368,9 +368,14 @@ impl <'a> AMirror<'a> {
 		let headlight_state = context.headlight_state;
 		let speed = context.speed_e3;
 
+		let phone_mac = context.phone_mac;
+
+		let bluetooth_connected = context.bluetooth_connected;
+		let mac_set = context.mac_set;
+
 		std::mem::drop(context);
 
-		if self.screen_acknowledged {
+		if self.screen_acknowledged && (mac_set || !bluetooth_connected) {
 			self.dongle_handler.process();
 			self.aa_handler.process();
 		}
@@ -449,6 +454,8 @@ impl <'a> AMirror<'a> {
 				context.playing = false;
 				context.notification = false;
 				context.phone_mute = false;
+
+				context.phone_mac = None;
 
 				if context.phone_active {
 					match self.mpv_video.try_lock() {
@@ -964,6 +971,69 @@ impl <'a> AMirror<'a> {
 			}
 		}
 
+
+		//New MAC address.
+		let mut send_mac_signal = false;
+
+		if context.phone_mac != phone_mac {
+			match context.phone_mac {
+				Some(new_mac) => {
+					let mut change = false;
+					
+					match phone_mac {
+						Some(old_mac) => {
+							for i in 0..MAC_ADDR_LEN {
+								if old_mac[i] != new_mac[i] {
+									change = true;
+									break;
+								}
+							}
+						}
+						None => {
+							change = true;
+						}
+					}
+
+					if change {
+						send_mac_signal = true;
+					}
+				}
+				None => {
+
+				}
+			}
+		}
+
+		if send_mac_signal {
+			let phone_mac = match context.phone_mac {
+				Some(phone_mac) => phone_mac,
+				None => [0; MAC_ADDR_LEN],
+			};
+
+			std::mem::drop(context);
+
+			let mut msg_data = [0x21, 0x12, 0x1].to_vec();
+			for b in phone_mac {
+				msg_data.push(b);
+			}
+
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_PHONE,
+				data: msg_data,
+			});
+
+			loop {
+				context = match self.context.try_lock() {
+					Ok(context) => context,
+					Err(_) => {
+						continue;
+					}
+				};
+				break;
+			}
+		}
+
 		self.local_radio_connected = context.radio_connected;
 		self.local_imid_native = context.imid_native_mirror;
 		self.local_imid_rows = context.imid_row_count;
@@ -971,54 +1041,17 @@ impl <'a> AMirror<'a> {
 
 		//Request control.
 		if Instant::now() - self.source_request_timer > Duration::from_millis(5000) {
-			self.source_request_timer = Instant::now();
-
-			let mut control_req = 0x0;
-			if context.phone_active && context.phone_type != 0 {
-				control_req |= 0x10;
-			}
-			if context.audio_selected {
-				control_req |= 0x80;
-			}
-
-			if control_req != 0 {
-				self.write_aibus_message(AIBusMessage {
-					sender: AIBUS_DEVICE_AMIRROR,
-					receiver: AIBUS_DEVICE_NAV_SCREEN,
-					data: [0x77, AIBUS_DEVICE_AMIRROR, control_req].to_vec(),
-				});
-			}
+			std::mem::drop(context);
+			self.send_source_request();
 			
-			if !context.radio_connected {
-				self.write_aibus_message(AIBusMessage {
-					sender: AIBUS_DEVICE_AMIRROR,
-					receiver: AIBUS_DEVICE_RADIO,
-					data: [0x1].to_vec(),
-				});
-			}
-			
-			if !context.imid_native_mirror && context.imid_row_count <= 0 && context.imid_text_len <= 0 {
-				self.write_aibus_message(AIBusMessage {
-					sender: AIBUS_DEVICE_AMIRROR,
-					receiver: AIBUS_DEVICE_IMID,
-					data: [0x4, 0xE6, 0x3B].to_vec(),
-				});
-			}
-
-			if !context.screen_connected {
-				self.write_aibus_message(AIBusMessage {
-					sender: AIBUS_DEVICE_AMIRROR,
-					receiver: AIBUS_DEVICE_NAV_SCREEN,
-					data: [0x1].to_vec(),
-				});
-			}
-
-			if context.screen_connected && !self.screen_acknowledged {
-				self.write_aibus_message(AIBusMessage {
-					sender: AIBUS_DEVICE_AMIRROR,
-					receiver: AIBUS_DEVICE_NAV_SCREEN,
-					data: [0x31, 0x30].to_vec(),
-				});
+			loop {
+				context = match self.context.try_lock() {
+					Ok(context) => context,
+					Err(_) => {
+						continue;
+					}
+				};
+				break;
 			}
 		}
 
@@ -1281,7 +1314,7 @@ impl <'a> AMirror<'a> {
 
 		for ai_data in ai_rx_list {
 			self.handle_aibus_message(ai_data);
-			if phone_active && self.screen_acknowledged {
+			if phone_active && self.screen_acknowledged && (mac_set || !bluetooth_connected) {
 				self.aa_handler.process();
 				self.dongle_handler.process();
 			}
@@ -1441,6 +1474,14 @@ impl <'a> AMirror<'a> {
 			};
 
 			self.write_aibus_message(addr_request);
+
+			let list_request = AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_PHONE,
+				data: [0x21, 0x12, 0x3].to_vec(),
+			};
+
+			self.write_aibus_message(list_request);
 		}
 
 		if ai_msg.sender == AIBUS_DEVICE_IMID && !context.imid_connected && !get_init_message(&ai_msg) && !get_poweroff_message(&ai_msg) && self.powered_on {
@@ -2525,6 +2566,19 @@ impl <'a> AMirror<'a> {
 						}
 					} else if self.power_state != 0x0 {
 						self.powered_on = true;
+						
+						std::mem::drop(context);
+						self.send_source_request();
+
+						loop {
+							context = match self.context.try_lock() {
+								Ok(context) => context,
+								Err(_) => {
+									continue;
+								}
+							};
+							break;
+						}
 					}
 				} else if ai_msg.l() >= 3 && ai_msg.data[1] == 0x43 { //Door position.
 					self.door_state = ai_msg.data[2];
@@ -2604,6 +2658,28 @@ impl <'a> AMirror<'a> {
 							speed as i32
 						} else {
 							i32::MAX
+						}
+					}
+				}
+			} else if ai_msg.receiver == AIBUS_DEVICE_AMIRROR && ai_msg.l() >= 3 && ai_msg.data[0] == 0x50 { //Vehicle parameter.
+				let param = ai_msg.data[1];
+				if param == 0x23 { //Vehicle information.
+					let subparam = ai_msg.data[2];
+					let active_string;
+
+					if ai_msg.l() >= 4 {
+						let str_bytes = &ai_msg.data[3..];
+						active_string = match String::from_utf8(str_bytes.to_vec()) {
+							Ok(string) => string,
+							Err(_) => "".to_string(),
+						};
+
+						match subparam {
+							0 => {context.make = active_string}
+							1 => {context.model = active_string}
+							2 => {context.year = active_string}
+							3 => {context.vin = active_string}
+							_ => {}
 						}
 					}
 				}
@@ -2813,6 +2889,33 @@ impl <'a> AMirror<'a> {
 					context.mac_addr[i] = ai_msg.data[i+1];
 				}
 				context.mac_set = true;
+			} else if ai_msg.l() > MAC_ADDR_LEN + 3 && ai_msg.data[0] == 0x21 && ai_msg.data[1] == 0x12 && ai_msg.data[2] == 0x1 { //New MAC address of connected device.
+				let mut new_mac = [0; 6];
+
+				for i in 0..MAC_ADDR_LEN {
+					new_mac[i] = ai_msg.data[i+3];
+				}
+
+				let mut exists = false;
+
+				for m in &context.mac_list {
+					exists = true;
+
+					for i in 0..MAC_ADDR_LEN {
+						if m[i] != new_mac[i] {
+							exists = false;
+							break;
+						}
+					}
+
+					if exists {
+						break;
+					}
+				}
+
+				if !exists {
+					context.mac_list.push(new_mac);
+				}
 			}
 		}
 
@@ -2851,6 +2954,78 @@ impl <'a> AMirror<'a> {
 		settings.with_section(Some(SETTING_SECTION)).set(SETTING_SCROLL_PARAM, i8::to_string(&self.imid_scroll));
 
 		let _ = settings.write_to_file(SETTING_PATH);
+	}
+
+	///Send all relevant source-request pings.
+	fn send_source_request(&mut self) {
+		let context;
+		loop {
+			context = match self.context.try_lock() {
+				Ok(context) => context,
+				Err(_) => {
+					continue;
+				}
+			};
+			break;
+		}
+
+		self.source_request_timer = Instant::now();
+
+		let mut control_req = 0x0;
+		if context.phone_active && context.phone_type != 0 {
+			control_req |= 0x10;
+		}
+		if context.audio_selected {
+			control_req |= 0x80;
+		}
+
+		if control_req != 0 {
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_NAV_SCREEN,
+				data: [0x77, AIBUS_DEVICE_AMIRROR, control_req].to_vec(),
+			});
+		}
+		
+		if !context.radio_connected {
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_RADIO,
+				data: [0x1].to_vec(),
+			});
+		}
+		
+		if !context.imid_native_mirror && context.imid_row_count <= 0 && context.imid_text_len <= 0 {
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_IMID,
+				data: [0x4, 0xE6, 0x3B].to_vec(),
+			});
+		}
+
+		if !context.screen_connected {
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_NAV_SCREEN,
+				data: [0x1].to_vec(),
+			});
+		}
+
+		if context.screen_connected && !self.screen_acknowledged {
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_NAV_SCREEN,
+				data: [0x31, 0x30].to_vec(),
+			});
+		}
+
+		if !context.bluetooth_connected {
+			self.write_aibus_message(AIBusMessage {
+				sender: AIBUS_DEVICE_AMIRROR,
+				receiver: AIBUS_DEVICE_PHONE,
+				data: [0x1].to_vec(),
+			});
+		}
 	}
 
 	///Write an AIBus message.

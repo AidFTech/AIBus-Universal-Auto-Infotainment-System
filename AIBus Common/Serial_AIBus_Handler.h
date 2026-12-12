@@ -64,7 +64,7 @@ public:
 
 	void sendAcknowledgement(const uint8_t sender, const uint8_t receiver);
 
-	bool getCacheEnabled();
+	bool getCacheDataPresent();
 
 	void requestResend(const uint8_t r);
 	void requestResend(const uint8_t s, const uint8_t r);
@@ -119,8 +119,6 @@ private:
 
 	vector<AIData> cached_rx, cached_tx;
 	vector<bool> cached_ack;
-	pthread_t cache_thread;
-	bool cache_thread_enabled = false;
 
 	vector<AIData> multi_cache = vector<AIData>(0);
 	int multi_expected_size = -1;

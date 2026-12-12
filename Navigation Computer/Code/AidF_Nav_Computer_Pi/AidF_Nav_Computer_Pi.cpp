@@ -1,5 +1,4 @@
 #include "AidF_Nav_Computer_Pi.h"
-#include <SDL2/SDL_render.h>
 //Must be compiled with options -lSDL2 -lSDL2_ttf -lrt
 
 AidF_Nav_Computer::AidF_Nav_Computer(SDL_Window* window, string port, const uint16_t lw, const uint16_t lh) {
@@ -73,7 +72,6 @@ AidF_Nav_Computer::AidF_Nav_Computer(SDL_Window* window, string port, const uint
 	audio_window = new Audio_Window(attribute_list);
 	phone_window = new PhoneWindow(attribute_list);
 	main_window = new Main_Menu_Window(attribute_list);
-	misc_window = new NavWindow(attribute_list);
 
 	this->window_handler->setActiveWindow(new IntroWindow(attribute_list), false);
 	this->window_handler->setText("--:--", 0);
@@ -172,7 +170,6 @@ AidF_Nav_Computer::~AidF_Nav_Computer() {
 
 	delete audio_window;
 	delete main_window;
-	delete misc_window;
 	delete phone_window;
 
 	#ifdef RPI_UART
@@ -197,10 +194,12 @@ void AidF_Nav_Computer::loop() {
 	}
 
 	aibus_handler->awaitCachedAcknowledgment(5);
+	if(aibus_handler->getCacheDataPresent())
+		aibus_handler->flushCached();
 
-	const bool last_nav_prompt = attribute_list->nav_prompt_active;
+	const bool last_nav_prompt = attribute_list->nav_prompt_active, last_key_on = key_switched_on;
 	
-	this->window_handler->checkNextWindow(misc_window, audio_window, phone_window, main_window);
+	this->window_handler->checkNextWindow(audio_window, phone_window, main_window);
 
 	if(attribute_list->day_night_settings == DAY_NIGHT_DAY) 
 		setDayNight(false);
@@ -240,6 +239,8 @@ void AidF_Nav_Computer::loop() {
 
 	if(audio_window != NULL)
 		audio_window->loop();
+	if(phone_window != NULL)
+		phone_window->loop();
 
 	if(camera_video_socket_parameters.socket_handler == nullptr) {
 		const string socket_path = camera_video_socket_parameters.socket_path;
@@ -372,6 +373,9 @@ void AidF_Nav_Computer::loop() {
 				if(ai_msg.sender == ID_NAV_COMPUTER)
 					continue;
 
+				if(ai_msg.sender == ID_NAV_SCREEN && attribute_list->camera_active && camera_video_socket_parameters.socket_handler != nullptr)
+					continue;
+
 				if(ai_msg.sender != ID_NAV_COMPUTER && (ai_msg.receiver == ID_NAV_COMPUTER || ai_msg.receiver == 0xFF) && ai_msg.l >= 1 && ai_msg.data[0] != 0x80) {
 					bool answered = false;
 
@@ -478,8 +482,13 @@ void AidF_Nav_Computer::loop() {
 							}
 
 							this->window_handler->getAttributeList()->next_window = NEXT_WINDOW_AUDIO;
-						} else if(ai_msg.sender == ID_PHONE && ai_msg.l >= 3 && ai_msg.data[0] == 0x21 && ai_msg.data[1] == 0x00 && ai_msg.data[2] == 0x1) { //Open the phone window.
-							this->window_handler->getAttributeList()->next_window = NEXT_WINDOW_PHONE;
+						} else if((ai_msg.sender == ID_PHONE || ai_msg.sender == ID_RADIO) && ai_msg.l >= 3 && ai_msg.data[0] == 0x21 && ai_msg.data[1] == 0x00 && ai_msg.data[2] == 0x1) { //Open the phone window.
+							if(!attribute_list->monitor_on)
+								setMonitorOn(true);
+
+							NavWindow* active_window = window_handler->getActiveWindow();
+							if(typeid(*active_window) != typeid(MirrorWindow) || attribute_list->phone_type == 0)
+								this->window_handler->getAttributeList()->next_window = NEXT_WINDOW_PHONE;
 						} else if(ai_msg.sender == ID_ANDROID_AUTO) {
 							if(ai_msg.l >= 3 && ai_msg.data[0] == 0x48 && ai_msg.data[1] == 0x8E) {
 								const bool last_mirror_state = attribute_list->phone_active;
@@ -569,13 +578,19 @@ void AidF_Nav_Computer::loop() {
 					}
 
 					if(ai_msg.sender == ID_CANSLATOR && !answered) {
-						AIData broadcast_msg(ai_msg.l + 1, ai_msg.sender, 0xFF);
-						broadcast_msg.data[0] = 0xA1;
+						if(ai_msg.l > 0 && ai_msg[0] == 0xA1) {
+							AIData broadcast_msg = ai_msg;
+							broadcast_msg.receiver = 0xFF;
+							handleBroadcastMessage(&broadcast_msg);
+						} else {
+							AIData broadcast_msg(ai_msg.l + 1, ai_msg.sender, 0xFF);
+							broadcast_msg.data[0] = 0xA1;
 
-						for(int i=0;i<ai_msg.l;i+=1)
-							broadcast_msg.data[i+1] = ai_msg.data[i];
+							for(int i=0;i<ai_msg.l;i+=1)
+								broadcast_msg.data[i+1] = ai_msg.data[i];
 
-						handleBroadcastMessage(&broadcast_msg);
+							handleBroadcastMessage(&broadcast_msg);
+						}
 					}
 				}
 			}
@@ -595,8 +610,14 @@ void AidF_Nav_Computer::loop() {
 		#endif
 	}
 
+	if(!last_key_on && key_switched_on) {
+		uint8_t ping_data[] = {0x4A, 0x1E};
+		AIData ping_msg(sizeof(ping_data), ID_NAV_COMPUTER, ID_CANSLATOR, ping_data);
+		aibus_handler->writeAIData(&ping_msg, attribute_list->canslator_connected);
+	}
+
 	if(elapsed_millis.time - all_ping_timer > (ping_pointer <= 0 ? 30000 : 50)) {
-		if(aibus_handler->getCacheEnabled())
+		if(aibus_handler->getCacheDataPresent())
 			goto after_ping;
 
 		all_ping_timer = elapsed_millis.time;

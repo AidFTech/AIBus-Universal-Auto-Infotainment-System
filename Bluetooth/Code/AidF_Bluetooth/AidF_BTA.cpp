@@ -40,6 +40,16 @@ AidFBTA::AidFBTA() {
 			else if(list.num_vars[s].compare("Flash") == 0)
 				flash = list.num_values[s] != 0;
 		}
+
+		for(int s=0;s<list.l_s;s+=1) {
+			if(list.str_vars[s].compare("Country") == 0) {
+				string country_code = list.str_values[s];
+				while(country_code.find('\"') != string::npos)
+					country_code.erase(country_code.find('\"'), 1);
+
+				parameter_list.country_code = country_code;
+			}
+		}
 	}
 	
 	audio_handler.setSaveSettings(split, autostart, flash);
@@ -57,6 +67,9 @@ AidFBTA::~AidFBTA() {
 //Main object loop.
 void AidFBTA::loop() {
 	const bool last_selected = parameter_list.audio_selected;
+
+	if(parameter_list.aibus_allowed)
+		aibus_handler.flushTx();
 
 	AIData ai_msg;
 	//while(!aibus_handler.getCheckOK());
@@ -97,6 +110,14 @@ void AidFBTA::loop() {
 
 		audio_handler.refreshDeviceConnection();
 		parameter_list.connection_changed = false;
+	}
+
+	if(parameter_list.in_call_changed) {
+		parameter_list.in_call_changed = false;
+
+		uint8_t radio_phone_data[] = {0x21, 0x6, uint8_t(parameter_list.in_call ? 0x1 : 0x0)};
+		AIData radio_phone_msg(sizeof(radio_phone_data), ID_PHONE, ID_RADIO, radio_phone_data);
+		aibus_handler.writeAIData(&radio_phone_msg, parameter_list.radio_connected);
 	}
 
 	if(elapsed_millis.time - ping_timer > RADIO_PING_TIMER) {
@@ -154,6 +175,17 @@ void AidFBTA::handleAIBusMessage(AIData* ai_msg) {
 			if(parameter_list.current_menu == BTA_MENU_DEVICES) {
 				bt_handler.connectDevice(selection);
 				text_handler.clearMenu();
+			} else if(parameter_list.current_menu == BTA_MENU_TOUCH_TONES) {
+				char tone = '\0';
+				if(selection >= 0 && selection < 10)
+					tone = '0' + selection;
+				else if(selection == 10)
+					tone = '*';
+				else if(selection == 11)
+					tone = '#';
+				else return;
+
+				bt_handler.sendTone(tone);
 			}
 		} else if(ai_msg->l >= 3 && ai_msg->data[1] == 0x6C) { //Side menu selection.
 			const int selected = ai_msg->data[2] - 1;
@@ -179,8 +211,42 @@ void AidFBTA::handleAIBusMessage(AIData* ai_msg) {
 			} else if(parameter_list.side_menu == SIDE_MENU_PHONE) {
 				const MenuList side_menu = getMenu(MENU_INDEX_MAIN, parameter_list.locale);
 				switch(side_menu.getGlobalIndex(selected)) {
+				case MENU_INDEX_MAIN_DIAL_PAD: //Create the dial pad.
+					{
+						uint8_t dial_data[] = {0x21, 0x0, 0x2};
+						AIData dial_msg(sizeof(dial_data), ID_PHONE, ID_NAV_COMPUTER, dial_data);
+						aibus_handler.writeAIData(&dial_msg);
+					}
+					break;
+				case MENU_INDEX_MAIN_CONTACT_LIST:
+					bt_handler.createContactListMenu();
+					break;
 				case MENU_INDEX_MAIN_DISCONNECT:
 					bt_handler.disconnectDevice();
+					break;
+				default:
+					break;
+				}
+			} else if(parameter_list.side_menu == SIDE_MENU_PHONE_INCOMING) {
+				const MenuList side_menu = getMenu(MENU_INDEX_MAIN_INCOMING, parameter_list.locale);
+				switch(side_menu.getGlobalIndex(selected)) {
+				case MENU_INDEX_MAIN_INCOMING_ACCEPT:
+					bt_handler.startCall();
+					break;
+				case MENU_INDEX_MAIN_INCOMING_DECLINE:
+					bt_handler.endCall();
+					break;
+				default:
+					break;
+				}
+			} else if(parameter_list.side_menu == SIDE_MENU_PHONE_IN_CALL) {
+				const MenuList side_menu = getMenu(MENU_INDEX_MAIN_IN_CALL, parameter_list.locale);
+				switch(side_menu.getGlobalIndex(selected)) {
+				case MENU_INDEX_MAIN_IN_CALL_END:
+					bt_handler.endCall();
+					break;
+				case MENU_INDEX_MAIN_IN_CALL_TOUCH_TONES:
+					text_handler.createTouchToneMenu();
 					break;
 				default:
 					break;
@@ -235,6 +301,26 @@ void AidFBTA::handleAIBusMessage(AIData* ai_msg) {
 		parameter_list.screen_w = (ai_msg->data[1]<<8) | ai_msg->data[2];
 		parameter_list.screen_h = (ai_msg->data[3]<<8) | ai_msg->data[4];
 		parameter_list.dimensions_set = true;
+	} else if(ai_msg->l >= 3 && ai_msg->data[0] == 0x21 && ai_msg->data[1] == 0x1) { //Phone operation.
+		const uint8_t operation = ai_msg->data[2];
+
+		if(operation == 3) { //Dial a number.
+			string number = "";
+			for(int i=3;i<ai_msg->l;i+=1)
+				number += char(ai_msg->data[i]);
+
+			bt_handler.dialNumber(number);
+		} else if(operation == 1) { //Answer.
+			bt_handler.startCall();
+		} else if(operation == 2) { //Hang up/reject.
+			bt_handler.endCall();
+		}
+	} else if(ai_msg->l == 3 + MAC_LEN && ai_msg->data[0] == 0x21 && ai_msg->data[1] == 0x12 && ai_msg->data[2] == 0x1) { //Connect/pair external.
+		uint8_t mac_addr[MAC_LEN];
+		for(int i=0;i<sizeof(mac_addr);i+=1)
+			mac_addr[i] = ai_msg->data[i+3];
+
+		bt_handler.pairNewDevice(mac_addr);
 	}
 }
 

@@ -15,6 +15,8 @@ using namespace std;
 #ifndef text_handler_h
 #define text_handler_h
 
+#define TEXT_DEBUG
+
 class TextHandler {
 public:
 	TextHandler(ClientAIBusHandler* aibus_handler, ParameterList* parameters);
@@ -27,6 +29,7 @@ public:
 
 	void clearMenu();
 	void createDeviceListMenu(vector<string> device_names);
+	void createTouchToneMenu();
 
 	void writeNavHeaderText(string text);
 
@@ -35,6 +38,10 @@ public:
 	void createMenu(const bool audio, const uint8_t count, const uint8_t rows, const bool loop, const string title);
 	void appendMenu(const uint8_t position, const string text);
 	void displayMenu(const uint8_t selected);
+
+	#ifdef TEXT_DEBUG
+	void printDebugMessage(const string msg);
+	#endif
 private:
 	ClientAIBusHandler* aibus_handler;
 	ParameterList* parameters;

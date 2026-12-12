@@ -31,9 +31,6 @@
 #else
 #error Scale Not Defined
 #endif
-#else
-#include "AIBus.h"
-#endif
 
 //Thanks to Greg Nutt for these numbers, adjusted for the 16MHz Arduino Uno.
 //Calculation for Uno if TCCR2B = 2: Byte = Time in Microseconds * (Clock Frequency/8), replace 8 with prescale value if TCCR2B is changed.
@@ -58,28 +55,44 @@
 #define IE_DELAY 					int(800e-6*F_CPU/SCALE_3)
 #define REPEAT_DELAY 2
 #define MAX_REPEAT 50
+#else
+#include "AIBus.h"
+#include "AIBus_Handler.h"
+#endif
 
 class IEBusHandler {
 public:
 	#ifdef HW_IEBUS
-	IEBusHandler(Stream* ie_serial, const int8_t active_pin);
+	IEBusHandler(Stream* ie_serial, const int8_t active_pin, const int8_t rx_pin);
+
+	void process();
 	#else
 	IEBusHandler(const int8_t rx_pin, const int8_t tx_pin);
 	#endif
 
-	virtual void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum);
-	virtual void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait);
+	virtual void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait = true);
 	virtual int readMessage(IE_Message* ie_d, bool ack_response, const uint16_t id);
+
+	#ifdef HW_IEBUS
+	void setRxDebugMode();
+	void setTxDebugMode(const bool bit);
+	void setNormalMode();
+
+	int16_t getLastAttemptedSend();
+	#else
 	virtual int cacheMessage(const bool ack_response, const uint16_t id);
 
 	virtual void sendAcknowledgement(const uint16_t sender, const uint16_t receiver);
+	#endif
 
+	#ifndef HW_IEBUS
 	Vector<IE_Message>* getRX();
 	void clearRX();
+	#endif
 	
 	inline bool getInputOn() {
 		#ifdef HW_IEBUS
-		return ie_serial->available() > 0;
+		return ie_serial->available() > 4;
 		#else
 		return((*rx_portregister&rx_bitmask) != 0);
 		#endif
@@ -89,6 +102,17 @@ protected:
 	#ifdef HW_IEBUS
 	Stream* ie_serial;
 	int8_t active_pin = -1;
+
+	elapsedMillis last_send;
+	int16_t last_attempted_send = -1;
+
+	IE_Message tx_cache_array[16];
+	Vector<IE_Message> tx_cache_vec;
+
+	AIBusHandler ai_handler;
+
+	virtual void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait, const bool cache);
+	virtual void wait();
 	#else
 	inline void sendBit(const bool data);
 	inline void sendAckBit();

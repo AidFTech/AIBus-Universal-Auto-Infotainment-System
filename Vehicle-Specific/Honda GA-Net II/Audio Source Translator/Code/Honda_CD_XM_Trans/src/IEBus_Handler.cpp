@@ -1,9 +1,11 @@
 #include "IEBus_Handler.h"
 
 #ifdef HW_IEBUS
-IEBusHandler::IEBusHandler(Stream* ie_serial, const int8_t active_pin) {
+IEBusHandler::IEBusHandler(Stream* ie_serial, const int8_t active_pin, const int8_t rx_pin) : ai_handler(ie_serial, rx_pin, 0x10, 16) {
 	this->ie_serial = ie_serial;
 	this->active_pin = active_pin;
+
+	tx_cache_vec.setStorage(tx_cache_array);
 #else
 IEBusHandler::IEBusHandler(const int8_t rx_pin, const int8_t tx_pin) {
 	this->rx_pin = rx_pin;
@@ -32,7 +34,23 @@ IEBusHandler::IEBusHandler(const int8_t rx_pin, const int8_t tx_pin) {
 	rx_cache.setStorage(rx_cache_array, 0);
 }
 
-#ifndef HW_IEBUS
+#ifdef HW_IEBUS
+//Send any pending messages.
+void IEBusHandler::process() {
+	ai_handler.cachePending(0x10);
+	if(tx_cache_vec.size() > 0) {
+		IE_Message msg = tx_cache_vec[0];
+		tx_cache_vec.remove(0);
+
+		sendMessage(&msg, true, true);
+	}
+}
+
+//Function to perform while waiting for the IEBus decoder to become available.
+void IEBusHandler::wait() {
+
+}
+#else
 void IEBusHandler::sendBit(const bool data) {
 	TIMER = 0;
 
@@ -183,35 +201,9 @@ int IEBusHandler::readBits(const uint8_t length, const bool with_parity, const b
 }
 #endif
 
-void IEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum) {
-	sendMessage(ie_d, ack_response, checksum, true);
-}
-
 void IEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait) {
 	#ifdef HW_IEBUS
-	while(active_pin >= 0 && digitalRead(active_pin) == HIGH);
-
-	uint8_t serial_proxy[ie_d->l + 5];
-	serial_proxy[0] = (ie_d->sender&0xF00)>>8;
-	serial_proxy[1] = ie_d->sender&0xFF;
-	serial_proxy[2] = (ie_d->receiver&0xF00)>>8;
-	serial_proxy[3] = ie_d->receiver&0xFF;
-	serial_proxy[4] = ie_d->control;
-
-	if(ie_d->direct)
-		serial_proxy[0] |= 0x80;
-
-	if(!checksum)
-		serial_proxy[0] |= 0x40;
-
-	for(int i=0;i<ie_d->l;i+=1)
-		serial_proxy[i+5] = ie_d->data[5];
-
-	AIData serial_proxy_msg(sizeof(serial_proxy), 0x10, 0x11, serial_proxy);
-	uint8_t bytes[serial_proxy_msg.l + 4];
-	serial_proxy_msg.getBytes(bytes);
-
-	ie_serial->write(bytes, sizeof(bytes));
+	sendMessage(ie_d, ack_response, checksum, wait, true);
 	#else
 	const uint8_t cx = ie_d->getChecksum();
 	const unsigned int bit_count = 1+13+14+6+10+10*(checksum ? ie_d->l + 1 : ie_d->l);
@@ -275,6 +267,113 @@ void IEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const 
 	#endif
 }
 
+#ifdef HW_IEBUS
+//Send a message.
+void IEBusHandler::sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait, const bool cache) {
+	if(last_attempted_send >= 0)
+		return;
+
+	if(ack_response && checksum && cache && tx_cache_vec.size() > 0) {
+		int cache_len = tx_cache_vec.size();
+		while(cache_len > 0) {
+			sendMessage(&tx_cache_vec[0], true, true, true, false);
+			tx_cache_vec.remove(0);
+			cache_len -= 1;
+		}
+	}
+
+	ai_handler.cachePending(0x10);
+	while(last_send < 10);
+
+	elapsedMillis avail_timer, read_timer;
+	while(avail_timer < 10) {
+		if(active_pin >= 0 && digitalRead(active_pin) == HIGH)
+			avail_timer = 0;
+
+		this->wait();
+		ai_handler.cachePending(0x10);
+
+		if(read_timer >= 1500) {
+			if(ack_response && checksum)
+				tx_cache_vec.push_back(*ie_d);
+			return;
+		}
+	}
+
+	read_timer = 0;
+	ai_handler.cachePending(0x10);
+	while(active_pin >= 0 && digitalRead(active_pin) == HIGH && read_timer < 1500) {
+		this->wait();
+	}
+	ai_handler.cachePending(0x10);
+
+	if(read_timer >= 1500) {
+		if(ack_response && checksum)
+			tx_cache_vec.push_back(*ie_d);
+		return;
+	}
+
+	uint8_t serial_proxy[ie_d->l + 6];
+	serial_proxy[0] = 0x60;
+	serial_proxy[1] = (ie_d->sender&0xF00)>>8;
+	serial_proxy[2] = ie_d->sender&0xFF;
+	serial_proxy[3] = (ie_d->receiver&0xF00)>>8;
+	serial_proxy[4] = ie_d->receiver&0xFF;
+	serial_proxy[5] = ie_d->control;
+
+	if(ie_d->direct)
+		serial_proxy[1] |= 0x80;
+
+	if(!checksum)
+		serial_proxy[1] |= 0x40;
+
+	for(int i=0;i<ie_d->l;i+=1)
+		serial_proxy[i+6] = ie_d->data[i];
+
+	AIData serial_proxy_msg(sizeof(serial_proxy), 0x10, 0x11, serial_proxy);
+	const bool success = ai_handler.writeAIData(&serial_proxy_msg);
+
+	if(success) {
+		last_send = 0;
+		last_attempted_send = -1;
+	} else { //The message failed to send.
+		last_attempted_send = ie_d->receiver;
+	}
+
+	//delay(20);
+}
+
+//Activate the Rx debug mode.
+void IEBusHandler::setRxDebugMode() {
+	uint8_t data[] = {0x60, 0x20};
+	AIData msg(sizeof(data), 0x10, 0x11, data);
+	
+	ai_handler.writeAIData(&msg);
+}
+
+//Activate the Tx debug mode.
+void IEBusHandler::setTxDebugMode(const bool bit) {
+	uint8_t data[] = {0x60, 0x10 | (bit ? 0x20 : 0x0)};
+	AIData msg(sizeof(data), 0x10, 0x11, data);
+	
+	ai_handler.writeAIData(&msg);
+}
+
+//Activate the normal mode.
+void IEBusHandler::setNormalMode() {
+	uint8_t data[] = {0x60, 0x0};
+	AIData msg(sizeof(data), 0x10, 0x11, data);
+	
+	ai_handler.writeAIData(&msg);
+}
+
+//Get the last device an attempt was made to send to. If < 0, the last message was sent successfully.
+int16_t IEBusHandler::getLastAttemptedSend() {
+	const int16_t last_attempt = last_attempted_send;
+	last_attempted_send = -1;
+	return last_attempt;
+}
+#else
 //Cache a GA-NET message.
 int IEBusHandler::cacheMessage(const bool ack_response, const uint16_t id) {
 	IE_Message msg;
@@ -300,45 +399,28 @@ Vector<IE_Message>* IEBusHandler::getRX() {
 void IEBusHandler::clearRX() {
 	rx_cache.clear();
 }
+#endif
 
 int IEBusHandler::readMessage(IE_Message* ie_d, bool ack_response, const uint16_t id) {
 	#ifdef HW_IEBUS
-	while(active_pin >= 0 && digitalRead(active_pin) == HIGH);
-	if(ie_serial->available() >= 4) {
-		uint8_t sl[3];
-		ie_serial->readBytes(sl, sizeof(sl));
 
-		const uint8_t s = sl[0], r = sl[2];
-		const int len = sl[1];
-
-		uint8_t main_data[len - 1];
-		ie_serial->readBytes(main_data, sizeof(main_data));
-
-		uint8_t full_data[sizeof(sl) + sizeof(main_data)];
-		for(int i=0;i<sizeof(sl);i+=1)
-			full_data[i] = sl[i];
-
-		for(int i=0;i<sizeof(main_data);i+=1)
-			full_data[i+sizeof(sl)] = main_data[i];
-
-		if(!checkValidity(full_data, sizeof(full_data)))
-			return 1;
-
-		if(s != 0x11 && r != 0x10)
+	AIData rx;
+	if(ai_handler.readAIData(&rx)) {
+		if(rx.sender != 0x11 || rx.receiver != 0x10)
 			return -1;
 
-		AIData rx;
-		bytesToAIData(&rx, full_data);
-
-		if(rx.l < 5)
+		if(rx.l < 6)
 			return -1;
 
-		const uint16_t sender = ((rx[0]&0xF)<<8) | rx[1], receiver = ((rx[2]&0xF)<<8) | rx[3];
-		const uint8_t ctl = rx[4];
+		if(rx[0] != 0x60)
+			return -1;
 
-		const bool direct = (rx[0]&0x80) != 0;
+		const uint16_t sender = ((rx[1]&0xF)<<8) | rx[2], receiver = ((rx[3]&0xF)<<8) | rx[4];
+		const uint8_t ctl = rx[5];
 
-		ie_d->refreshIEData(rx.l - 5);
+		const bool direct = (rx[1]&0x80) != 0;
+
+		ie_d->refreshIEData(rx.l - 6);
 
 		ie_d->sender = sender;
 		ie_d->receiver = receiver;
@@ -346,7 +428,7 @@ int IEBusHandler::readMessage(IE_Message* ie_d, bool ack_response, const uint16_
 		ie_d->direct = direct;
 
 		for(int i=0;i<ie_d->l;i+=1)
-			ie_d->data[i] = rx[i+5];
+			ie_d->data[i] = rx[i+6];
 
 		return 0;
 	}
@@ -500,6 +582,7 @@ int IEBusHandler::readMessage(IE_Message* ie_d, bool ack_response, const uint16_
 	#endif
 }
 
+#ifndef HW_IEBUS
 void IEBusHandler::sendAcknowledgement(const uint16_t sender, const uint16_t receiver) {
 	uint8_t ack_data[] = {0x80};
 	IE_Message ack_msg(sizeof(ack_data), sender, receiver, 0xF, true);
@@ -507,3 +590,4 @@ void IEBusHandler::sendAcknowledgement(const uint16_t sender, const uint16_t rec
 
 	this->sendMessage(&ack_msg, true, true, false);
 }
+#endif

@@ -150,7 +150,7 @@ bool BTAudioHandler::handleAIBusMessage(AIData* ai_msg) {
 			AIData screen_ctl_msg(sizeof(screen_ctl_data), ID_PHONE, ID_NAV_SCREEN, screen_ctl_data);
 			aibus_handler->writeAIData(&screen_ctl_msg, parameter_list->screen_connected);
 
-			system("bluealsa-aplay --pcm=myplugdmix &");
+			//system("bluealsa-aplay --pcm=myplugdmix &");
 		} else { //Deselected.
 			parameter_list->audio_selected = false;
 			parameter_list->text_allowed = false;
@@ -1138,7 +1138,8 @@ void BTAudioHandler::setRepeat(const repeat_random_status_t status) {
 		try {
 			(*media_proxy)->setProperty("Repeat").onInterface("org.bluez.MediaPlayer1").toValue("off");
 		} catch(Error e) {
-			cout<<"Error setting repeat."<<endl;
+			text_handler->printDebugMessage("Error: " + e.getMessage());
+			return;
 		}
 	}
 
@@ -1167,7 +1168,8 @@ void BTAudioHandler::setRandom(const repeat_random_status_t status) {
 		try {
 			(*media_proxy)->setProperty("Shuffle").onInterface("org.bluez.MediaPlayer1").toValue("off");
 		} catch(Error e) {
-			cout<<"Error setting random."<<endl;
+			text_handler->printDebugMessage("Error: " + e.getMessage());
+			return;
 		}
 	}
 

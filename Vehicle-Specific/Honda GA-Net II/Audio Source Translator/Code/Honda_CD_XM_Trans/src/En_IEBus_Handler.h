@@ -21,7 +21,8 @@ struct EnIEBusParams {
 class EnIEBusHandler : public IEBusHandler {
 public:
 	#ifdef HW_IEBUS
-	EnIEBusHandler(Stream* ie_serial, const int8_t active_pin);
+	EnIEBusHandler(Stream* ie_serial, const int8_t active_pin, const int8_t rx_pin);
+	void init(EnAIBusHandler* ai_handler);
 	#else
 	EnIEBusHandler(const int8_t rx_pin, const int8_t tx_pin);
 
@@ -32,7 +33,10 @@ public:
 	AIData getAIBus(const uint8_t id);
 	AIData getAIBus(const uint8_t* id, const int id_l);
 
-	#ifndef HW_IEBUS
+	#ifdef HW_IEBUS
+	void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait = true);
+	int readMessage(IE_Message* ie_d, bool ack_response, const uint16_t id);
+	#else
 	void sendMessageStrict(IE_Message* ie_d, const bool ack_response, const bool checksum);
 	void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum);
 	void sendMessage(IE_Message* ie_d, const bool ack_response, const bool checksum, const bool wait);
@@ -42,9 +46,11 @@ public:
 
 	void addID(const uint8_t id);
 private:
-	EnAIBusHandler* ai_handler;
+	EnAIBusHandler* en_ai_handler;
 
-	#ifndef HW_IEBUS
+	#ifdef HW_IEBUS
+	void wait();
+	#else
 	volatile uint8_t *high_byte_register, *low_byte_register;
 
 	volatile uint8_t *rec_set_register = NULL, *rec_clear_register = NULL, *count_enable_register = NULL, *count_reset_register = NULL, *count_register = NULL;

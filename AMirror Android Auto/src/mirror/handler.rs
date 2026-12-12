@@ -496,12 +496,11 @@ impl<'a> MirrorHandler<'a> {
 					}
 				};
 
-				let (current_sample, current_bits, current_channel) = rd_audio.get_audio_profile();
-
 				let decode_num = u32::from_le_bytes([message.data[0], message.data[1], message.data[2], message.data[3]]);
-				let (new_sample, new_bits, new_channel) = get_decode_type(decode_num);
-
 				let audio_type = u32::from_le_bytes([message.data[8], message.data[9], message.data[10], message.data[11]]);
+				
+				let (current_sample, current_bits, current_channel) = if audio_type == 1 {rd_audio.get_audio_profile()} else {nav_audio.get_audio_profile()};
+				let (new_sample, new_bits, new_channel) = get_decode_type(decode_num);
 
 				if new_sample != current_sample || new_bits != current_bits || new_channel != current_channel {
 					if audio_type == 1 {
@@ -581,6 +580,18 @@ impl<'a> MirrorHandler<'a> {
 						}
 					}
 				}
+			}
+		} else if message.message_type == 10 { //Bluetooth address.
+			match std::str::from_utf8(&message.data) {
+				Ok(addr) => {
+					match self.context.try_lock() {
+						Ok(mut context) => {
+							context.debug = addr.to_string();
+						}
+						Err(_) => {}
+					}
+				}
+				Err(_) => {}
 			}
 		} else if message.message_type == 25 || message.message_type == 42 {
 			// Handle metadata.

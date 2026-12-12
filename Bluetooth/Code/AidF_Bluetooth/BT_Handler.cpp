@@ -1,6 +1,6 @@
 #include "BT_Handler.h"
 
-BTHandler::BTHandler(ParameterList* parameter_list, BTADevice** connected_device, TextHandler* text_handler, uint8_t* bt_mac) {
+BTHandler::BTHandler(ParameterList* parameter_list, BTADevice** connected_device, TextHandler* text_handler, ClientAIBusHandler* ai_handler, uint8_t* bt_mac) : call_handler(ai_handler, parameter_list, text_handler) {
 	this->parameter_list = parameter_list;
 	this->connected_device = connected_device;
 	this->bt_mac = bt_mac;
@@ -66,6 +66,7 @@ void BTHandler::init(unsigned long* timer) {
 
 	connection->addMatch("type='signal',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded'", interface_add);
 	connection->addMatch("type='signal',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesRemoved'", interface_remove);
+
 	connection->enterEventLoopAsync();
 }
 
@@ -80,50 +81,90 @@ BTHandler::~BTHandler() {
 
 //Loop function.
 void BTHandler::loop() {
+	call_handler.loop();
+
 	if(!init_connect && *timer - start_time > INIT_WAIT) {
 		init_connect = true;
 		//connectKnownDevice();
+	}
+	
+	if(!connect_path.empty()) {
+		connectDevice(connect_path);
+		connect_path = ObjectPath("");
+	}
+
+	if(parameter_list->in_call && parameter_list->call_state == PHONE_STATE_ACTIVE && *timer - call_second_time > 1000) {
+		call_second_time = *timer;
+		call_time += 1;
+		call_handler.setTimer(call_time);
+	} else if(use_call_end_time && *timer - call_end_time > 500) {
+		call_handler.clear();
+		use_call_end_time = false;
+	}
+	
+	if(!debug_message.empty()) {
+		text_handler->printDebugMessage(debug_message);
+		debug_message = "";
 	}
 }
 
 //Get the Pi MAC address.
 void BTHandler::getPiMac() {
-	uint8_t mac_addr[MAC_LEN];
-	getMacFromString(adapter_proxy->getProperty("Address").onInterface("org.bluez.Adapter1").get<string>(), mac_addr);
+	try {
+		uint8_t mac_addr[MAC_LEN];
+		getMacFromString(adapter_proxy->getProperty("Address").onInterface("org.bluez.Adapter1").get<string>(), mac_addr);
 
-	for(int i=0;i<sizeof(mac_addr);i+=1)
-		this->bt_mac[i] = mac_addr[i];
+		for(int i=0;i<sizeof(mac_addr);i+=1)
+			this->bt_mac[i] = mac_addr[i];
 
-	parameter_list->bt_mac_set = true;
+		parameter_list->bt_mac_set = true;
 
-	parameter_list->pi_name = adapter_proxy->getProperty("Name").onInterface("org.bluez.Adapter1").get<string>();
+		parameter_list->pi_name = adapter_proxy->getProperty("Name").onInterface("org.bluez.Adapter1").get<string>();
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+	}
 }
 
 //Enable discovery mode.
 void BTHandler::startDiscovery() {
-	adapter_proxy->setProperty("Discoverable").onInterface("org.bluez.Adapter1").toValue(true);
+	try {
+		adapter_proxy->setProperty("Discoverable").onInterface("org.bluez.Adapter1").toValue(true);
 
-	const bool discovering = adapter_proxy->getProperty("Discovering").onInterface("org.bluez.Adapter1").get<bool>();
-	if(discovering)
+		const bool discovering = adapter_proxy->getProperty("Discovering").onInterface("org.bluez.Adapter1").get<bool>();
+		if(discovering)
+			return;
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
 		return;
+	}
 
 	btCommand("scan on");
 }
 
 //Disable discovery mode.
 void BTHandler::stopDiscovery() {
-	adapter_proxy->setProperty("Discoverable").onInterface("org.bluez.Adapter1").toValue(false);
+	try {
+		adapter_proxy->setProperty("Discoverable").onInterface("org.bluez.Adapter1").toValue(false);
 
-	const bool discovering = adapter_proxy->getProperty("Discovering").onInterface("org.bluez.Adapter1").get<bool>();
-	if(!discovering)
+		const bool discovering = adapter_proxy->getProperty("Discovering").onInterface("org.bluez.Adapter1").get<bool>();
+		if(!discovering)
+			return;
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
 		return;
+	}
 
 	btCommand("scan off");
 }
 
 //Return whether the device is discoverable.
 bool BTHandler::getDiscoverable() {
-	return adapter_proxy->getProperty("Discoverable").onInterface("org.bluez.Adapter1").get<bool>();
+	try {
+		return adapter_proxy->getProperty("Discoverable").onInterface("org.bluez.Adapter1").get<bool>();
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+		return false;
+	}
 }
 
 //Handle a message from Bluetoothctl.
@@ -168,9 +209,13 @@ void BTHandler::connectKnownDevice() {
 		string dev_path = getDevicePath(attempt_connect);
 		dev_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath(dev_path));
 
-		const string addr = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
+		try {
+			const string addr = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
 
-		btCommand("connect " + addr);
+			btCommand("connect " + addr);
+		} catch(Error e) {
+			text_handler->printDebugMessage("Error: " + e.getMessage());
+		}
 	}
 }
 
@@ -183,7 +228,19 @@ void BTHandler::connectDevice(const int index) {
 		return;
 
 	const string addr = paired_address_list[index];
-	cout<<"Attempting connection to "<<addr<<endl;
+	text_handler->printDebugMessage("Attempting connection to " + addr);
+
+	bool new_device = true;
+	for(auto test_addr: session_address_list) {
+		if(test_addr.compare(addr) == 0) {
+			new_device = false;
+			break;
+		}
+	}
+
+	if(new_device)
+		btCommand("pair " + addr);
+
 	btCommand("trust " + addr);
 	btCommand("connect " + addr);
 }
@@ -196,38 +253,56 @@ void BTHandler::connectDevice(ObjectPath device_path) {
 	if(dev_proxy == nullptr || dev_proxy->getObjectPath().compare(device_path) != 0)
 		dev_proxy = createProxy(*connection, BusName("org.bluez"), device_path);
 
-	const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
-	const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
+	try {
+		const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+		const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
 
-	if(!paired) {
-		//TODO: Display the PIN.
-		dev_proxy->callMethod("Pair").onInterface("org.bluez.Device1").dontExpectReply();
-		dev_proxy->setProperty("Trusted").onInterface("org.bluez.Device1").toValue(true);
-		return;
-	} 
-	
-	if(!connected) { //Device is known but not connected.
-		const string addr = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
-		btCommand("connect " + addr);
+		if(!paired) {
+			//TODO: Display the PIN.
+			dev_proxy->callMethod("Pair").onInterface("org.bluez.Device1").dontExpectReply();
+			dev_proxy->setProperty("Trusted").onInterface("org.bluez.Device1").toValue(true);
+			return;
+		} 
+		
+		if(!connected) { //Device is known but not connected.
+			const string addr = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
+			btCommand("connect " + addr);
 
-		stopDiscovery();
-	} else { //Device was connected.
-		stopDiscovery();
-		if(*connected_device == nullptr || *connected_device == NULL) {
-			uint8_t mac_addr[MAC_LEN];
-			getMacFromString(dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>(), mac_addr);
-			const string name = dev_proxy->getProperty("Name").onInterface("org.bluez.Device1").get<string>();
+			stopDiscovery();
+		} else { //Device was connected.
+			stopDiscovery();
+			if(*connected_device == nullptr || *connected_device == NULL) {
+				uint8_t mac_addr[MAC_LEN];
+				const string mac_str = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
+				getMacFromString(mac_str, mac_addr);
+				const string name = dev_proxy->getProperty("Name").onInterface("org.bluez.Device1").get<string>();
 
-			*connected_device = new BTADevice(device_path, mac_addr, name);
+				*connected_device = new BTADevice(device_path, mac_addr, name);
 
-			cout<<"Connected to "<<name<<endl;
-			parameter_list->connection_changed = true;
+				cout<<"Connected to "<<name<<endl;
+				parameter_list->connection_changed = true;
 
-			const auto uuid_list = dev_proxy->getProperty("UUIDs").onInterface("org.bluez.Device1").get<vector<string>>();
-			for(string uuid: uuid_list) {
-				dev_proxy->callMethod("ConnectProfile").onInterface("org.bluez.Device1").withArguments(uuid).dontExpectReply();
+				const auto uuid_list = dev_proxy->getProperty("UUIDs").onInterface("org.bluez.Device1").get<vector<string>>();
+				for(string uuid: uuid_list) {
+					dev_proxy->callMethod("ConnectProfile").onInterface("org.bluez.Device1").withArguments(uuid).dontExpectReply();
+				}
+
+				setHFPProxy(mac_addr);
+
+				bool new_addr = true;
+				for(auto addr: session_address_list) {
+					if(addr.compare(mac_str) == 0) {
+						new_addr = false;
+						break;
+					}
+				}
+
+				if(new_addr)
+					session_address_list.push_back(mac_str);
 			}
 		}
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
 	}
 }
 
@@ -236,13 +311,18 @@ void BTHandler::disconnectDevice() {
 	if(dev_proxy == nullptr)
 		dev_proxy = createProxy(*connection, BusName("org.bluez"), (*connected_device)->getPath());
 
-	dev_proxy->callMethod("Disconnect").onInterface("org.bluez.Device1");
+	try {
+		dev_proxy->callMethod("Disconnect").onInterface("org.bluez.Device1");
 
-	delete *connected_device;
-	*connected_device = nullptr;
+		delete *connected_device;
+		*connected_device = nullptr;
 
-	parameter_list->connection_changed = true;
-	media_set = false;
+		parameter_list->connection_changed = true;
+		media_set = false;
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+		return;
+	}
 }
 
 //Return whether a device is connected.
@@ -250,12 +330,74 @@ bool BTHandler::isConnected() {
 	return *connected_device != NULL && *connected_device != nullptr;
 }
 
+//Pair a new device externally.
+void BTHandler::pairNewDevice(uint8_t mac_addr[MAC_LEN]) {
+	if(isConnected()) {
+		uint8_t* connected_mac = (*connected_device)->getMacAddress();
+		bool match = true;
+
+		for(int i=0;i<MAC_LEN;i+=1) {
+			if(mac_addr[i] != connected_mac[i]) {
+				match = false;
+				break;
+			}
+		}
+
+		if(match)
+			return;
+		else //TODO: Maybe allow the user to choose their preference to disconnect anything already connected?
+			disconnectDevice();
+	}
+
+	string mac_str = "";
+	for(int i=0;i<MAC_LEN;i+=1) {
+		stringstream mac_stream;
+		
+		mac_stream << setfill('0') << setw(2) << hex << uppercase << int(mac_addr[i]);
+		mac_str += mac_stream.str();
+
+		if(i < MAC_LEN - 1)
+			mac_str += ':';
+	}
+
+	refreshAddressList();
+
+	bool new_device = true;
+	for(auto known: paired_address_list) {
+		if(known.compare(mac_str) == 0) {
+			new_device = false;
+			break;
+		}
+	}
+
+	if(new_device) {
+		btCommand("pair " + mac_str);
+		btCommand("trust " + mac_str);
+		btCommand("connect " + mac_str);
+	} else {
+		int index = -1;
+		for(int i=0;i<paired_address_list.size();i+=1) {
+			if(paired_address_list[i].compare(mac_str) == 0) {
+				index = i;
+				break;
+			}
+		}
+
+		this->connectDevice(index);
+	}
+}
+
 //Print the object list.
 void BTHandler::getObjectList() {
 	map<ObjectPath, map<string, map<string, Variant>>> reply;
 
-	unique_ptr<IProxy> mgr_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath("/"));
-	mgr_proxy->callMethod("GetManagedObjects").onInterface("org.freedesktop.DBus.ObjectManager").storeResultsTo(reply);
+	try {
+		unique_ptr<IProxy> mgr_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath("/"));
+		mgr_proxy->callMethod("GetManagedObjects").onInterface("org.freedesktop.DBus.ObjectManager").storeResultsTo(reply);
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+		return;
+	}
 
 	for(auto path : reply) {
 		for(auto str : path.second) {
@@ -321,13 +463,15 @@ void BTHandler::sendMediaControl(const media_control_t cmd) {
 		auto dev_proxy = createProxy(*connection, BusName("org.bluez"), (*connected_device)->getPath());
 		dev_proxy->callMethod(method).onInterface("org.bluez.MediaControl1");
 	} catch(Error e) {
-		cout<<e.getMessage()<<endl;
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+		return;
 	}
 }
 
 //Interface added.
 void BTHandler::onInterfaceAdd(Message msg) {
 	ObjectPath op;
+	parameter_list->aibus_allowed = false;
 
 	if(msg >> op) {
 		bool connect = false;
@@ -349,42 +493,63 @@ void BTHandler::onInterfaceAdd(Message msg) {
 					const string device_path = getDevicePath(op);
 					auto test_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath(device_path));
 
-					const bool paired = test_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
-					const bool connected = test_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
+					try {
+						const bool paired = test_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+						const bool connected = test_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
 
-					if(paired && connected)
-						setMediaProxy(op);
+						if(paired && connected)
+							setMediaProxy(op);
+					} catch(Error e) {
+						debug_message = "Error: " + e.getMessage();
+						parameter_list->aibus_allowed = true;
+						return;
+					}
 				}
 			} else {
-				const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
-				const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
+				try {
+					const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+					const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
 
-				if(paired || connected)
-					connect = true;	
+					if(paired || connected)
+						connect = true;	
+				} catch(Error e) {
+					debug_message = "Error: " + e.getMessage();
+					parameter_list->aibus_allowed = true;
+					return;
+				}
 			}
 
 			if(!isConnected()) {
 				const string device_path = getDevicePath(op);
 				auto test_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath(device_path));
 
-				const bool paired = test_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
-				const bool connected = test_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
+				try {
+					const bool paired = test_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+					const bool connected = test_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
 
-				if(device_path.compare(op) != 0 && paired) {
-					connect = true;
-					op = ObjectPath(device_path);
+					if(device_path.compare(op) != 0 && paired) {
+						connect = true;
+						op = ObjectPath(device_path);
+					}
+				} catch(Error e) {
+					debug_message = "Error: " + e.getMessage();
+					parameter_list->aibus_allowed = true;
+					return;
 				}
 			}
 		}
 
 		if(connect)
-			connectDevice(op);
+			this->connect_path = op;
+
+		parameter_list->aibus_allowed = true;
 	}
 }
 
 //Interface removed.
 void BTHandler::onInterfaceRemove(Message msg) {
 	ObjectPath op;
+	parameter_list->aibus_allowed = false;
 	if(msg >> op) {
 		if(op.find("/dev_") != string::npos) {
 			string dev_path = op;
@@ -401,45 +566,179 @@ void BTHandler::onInterfaceRemove(Message msg) {
 			if(end_index > start_index)
 				dev_path = op.substr(0,end_index);
 
-			auto dev_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath(dev_path));
-			const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
-			const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
+			try {
+				auto dev_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath(dev_path));
+				const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+				const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
 
-			uint8_t mac_addr[MAC_LEN];
-			getMacFromString(dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>(), mac_addr);
+				uint8_t mac_addr[MAC_LEN];
+				getMacFromString(dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>(), mac_addr);
 
-			if(*connected_device != nullptr && *connected_device != NULL) {
-				uint8_t* connected_mac = (*connected_device)->getMacAddress();
-				bool match = true;
+				if(*connected_device != nullptr && *connected_device != NULL) {
+					uint8_t* connected_mac = (*connected_device)->getMacAddress();
+					bool match = true;
 
-				for(int i=0;i<sizeof(mac_addr);i+=1) {
-					if(mac_addr[i] != connected_mac[i]) {
-						match = false;
-						break;
-					}
-				}
-
-				bool sub_device = false;
-				if(op.find("player") != string::npos) {
-					const int index = op.find("player");
-
-					for(int i=index;i<op.length();i+=1) {
-						if(op[i] == '/' || op[i] == '\\') {
-							sub_device = true;
+					for(int i=0;i<sizeof(mac_addr);i+=1) {
+						if(mac_addr[i] != connected_mac[i]) {
+							match = false;
 							break;
 						}
 					}
-				}
 
-				if(match && !sub_device) {
-					delete *connected_device;
-					*connected_device = nullptr;
+					bool sub_device = false;
+					if(op.find("player") != string::npos) {
+						const int index = op.find("player");
 
-					parameter_list->connection_changed = true;
-					media_set = false;
+						for(int i=index;i<op.length();i+=1) {
+							if(op[i] == '/' || op[i] == '\\') {
+								sub_device = true;
+								break;
+							}
+						}
+					}
+
+					if(match && !sub_device) {
+						delete *connected_device;
+						*connected_device = nullptr;
+
+						parameter_list->connection_changed = true;
+						media_set = false;
+					}
 				}
+			} catch(Error e) {
+				debug_message = "Error: " + e.getMessage();
+				parameter_list->aibus_allowed = true;
+				return;
 			}
 		}
+	}
+	parameter_list->aibus_allowed = true;
+}
+
+//Call added.
+void BTHandler::onCallAdd(ObjectPath call_path, map<string, Variant> call_dict) {
+	parameter_list->in_call = true;
+	parameter_list->in_call_changed = true;
+	parameter_list->aibus_allowed = false;
+
+	call_proxy = createProxy(*connection, BusName("org.ofono"), call_path);
+
+	for(auto property: call_dict) {
+		handleCallProperty(property.first, property.second);
+	}
+	
+	auto call_property_change = [this](string property, Variant value) {
+		handleCallProperty(property, value);
+	};
+
+	try {
+		call_proxy->uponSignal("PropertyChanged").onInterface("org.ofono.VoiceCall").call(call_property_change);
+	} catch(Error e) {
+		debug_message = "Error: " + e.getMessage();
+		parameter_list->aibus_allowed = true;
+		return;
+	}
+
+	call_second_time = *timer;
+	call_time = 0;
+	parameter_list->aibus_allowed = true;
+}
+
+//Call ended.
+void BTHandler::onCallEnd(ObjectPath call_path) {
+	parameter_list->aibus_allowed = false;
+	if(call_proxy != nullptr && call_proxy->getObjectPath().compare(call_path) == 0) {
+		parameter_list->in_call = false;
+		parameter_list->in_call_changed = true;
+		call_proxy = nullptr;
+
+		call_time = 0;
+
+		use_call_end_time = true;
+		call_end_time = *timer;
+
+		call_handler.queueCallEnd();
+	}
+	parameter_list->aibus_allowed = true;
+}
+
+//Handle a call property change.
+void BTHandler::handleCallProperty(const string property, Variant value) {
+	const string upper_property = getUpperCase(property);
+
+	if(upper_property.compare("LINEIDENTIFICATION") == 0 && value.containsValueOfType<string>()) { //Call number.
+		parameter_list->call_id_changed = true;
+		parameter_list->call_line_id = value.get<string>();
+	} else if(upper_property.compare("STATE") == 0 && value.containsValueOfType<string>()) { //State.
+		const bta_phone_state last_state = parameter_list->call_state;
+		const string state = getUpperCase(value.get<string>());
+
+		if(state.compare("ACTIVE") == 0) {
+			parameter_list->call_state = PHONE_STATE_ACTIVE;
+			if(last_state != PHONE_STATE_ACTIVE) {
+				call_time = 0;
+				call_second_time = *timer;
+				call_handler.queueTimer(call_time);
+			}
+		} else if(state.compare("HELD") == 0)
+			parameter_list->call_state = PHONE_STATE_HOLD;
+		else if(state.compare("DIALING") == 0)
+			parameter_list->call_state = PHONE_STATE_DIALING;
+		else if(state.compare("ALERTING") == 0)
+			parameter_list->call_state = PHONE_STATE_ALERTING;
+		else if(state.compare("INCOMING") == 0)
+			parameter_list->call_state = PHONE_STATE_INCOMING;
+		else if(state.compare("WAITING") == 0)
+			parameter_list->call_state = PHONE_STATE_WAITING;
+		else if(state.compare("DISCONNECTED") == 0)
+			parameter_list->call_state = PHONE_STATE_DISCONNECTED;
+
+		if(parameter_list->call_state != last_state)
+			parameter_list->call_state_changed = true;
+	}
+}
+
+//Set the HFP path.
+void BTHandler::setHFPProxy(uint8_t mac_addr[MAC_LEN]) {
+	//Get the HFP path.
+	string mac_path = "";
+	for(int i=0;i<MAC_LEN;i+=1) {
+		stringstream digit;
+		digit << setfill('0') << setw(2) << hex << uppercase << int(mac_addr[i]);
+		mac_path += digit.str();
+
+		if(i<MAC_LEN - 1)
+			mac_path += "_";
+	}
+
+	ObjectPath phone_modem_path = ObjectPath();
+
+	const auto modems = getModems();
+	for(const auto modem: modems) {
+		if(modem.find(mac_path) != string::npos) {
+			phone_modem_path = ObjectPath(modem);
+			break;
+		}
+	}
+
+	if(phone_modem_path.empty())
+		return;
+
+	auto add_call = [this](ObjectPath call_path, map<string, Variant> dict) {
+		onCallAdd(call_path, dict);
+	};
+
+	auto remove_call = [this](ObjectPath call_path) {
+		onCallEnd(call_path);
+	};
+
+	call_manager_proxy = createProxy(*connection, BusName("org.ofono"), phone_modem_path);
+	try {
+		call_manager_proxy->uponSignal("CallAdded").onInterface("org.ofono.VoiceCallManager").call(add_call);
+		call_manager_proxy->uponSignal("CallRemoved").onInterface("org.ofono.VoiceCallManager").call(remove_call);
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+		return;
 	}
 }
 
@@ -457,36 +756,73 @@ void BTHandler::onMediaPropertyChange(string interface, map<string, Variant> cha
 
 //Set the media proxy.
 void BTHandler::setMediaProxy(ObjectPath proxy_path) {
-	cout<<"Media proxy set! "<<proxy_path<<endl;
 	media_proxy = createProxy(*connection, BusName("org.bluez"), proxy_path);
 
 	auto on_property_change = [this](string interface, map<string, Variant> changed_properties, vector<string> invalidated_properties) {
 		onMediaPropertyChange(interface, changed_properties, invalidated_properties);
 	};
 
-	media_proxy->uponSignal("PropertiesChanged").onInterface("org.freedesktop.DBus.Properties").call(on_property_change);
+	try {
+		media_proxy->uponSignal("PropertiesChanged").onInterface("org.freedesktop.DBus.Properties").call(on_property_change);
 
-	auto media_properties = media_proxy->getAllProperties().onInterface("org.bluez.MediaPlayer1");
+		auto media_properties = media_proxy->getAllProperties().onInterface("org.bluez.MediaPlayer1");
 
-	while(!media_check_ok);
-	media_check_ok = false;
-	for(auto property: media_properties) {
-		if(this->media_properties.find(property.first) != this->media_properties.end())
-			cout<<"Contains "<<property.first<<": "<<property.second.peekValueType()<<endl;
-		else
-			cout<<"Added "<<property.first<<": "<<property.second.peekValueType()<<endl;
-		
-		this->media_properties.emplace(property);
+		while(!media_check_ok);
+		media_check_ok = false;
+		for(auto property: media_properties) {
+			if(this->media_properties.find(property.first) != this->media_properties.end())
+				cout<<"Contains "<<property.first<<": "<<property.second.peekValueType()<<endl;
+			else
+				cout<<"Added "<<property.first<<": "<<property.second.peekValueType()<<endl;
+			
+			this->media_properties.emplace(property);
+		}
+		media_check_ok = true;
+
+		media_set = true;
+	} catch(Error e) {
+		debug_message = "Error: " + e.getMessage();
+		return;
 	}
-	media_check_ok = true;
-
-	media_set = true;
 }
 
 //Call a command on the Bluetoothctl proxy.
 void BTHandler::btCommand(const string command) {
 	const string cmd_str = command + '\n';
 	write(pipe_stdin[1], cmd_str.c_str(), cmd_str.length());
+}
+
+//Refresh the list of known MAC addresses.
+void BTHandler::refreshAddressList() {
+	paired_address_list.clear();
+
+	map<ObjectPath, map<string, map<string, Variant>>> reply;
+	unique_ptr<IProxy> mgr_proxy = createProxy(*connection, BusName("org.bluez"), ObjectPath("/"));
+
+	try {
+		mgr_proxy->callMethod("GetManagedObjects").onInterface("org.freedesktop.DBus.ObjectManager").storeResultsTo(reply);
+	} catch(Error e) {
+		text_handler->printDebugMessage(e.getMessage());
+		return;
+	}
+
+	for(auto path: reply) {
+		if(path.first.find("dev_") != string::npos) {
+			auto dev_proxy = createProxy(*connection, BusName("org.bluez"), path.first);
+			try {
+				const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+
+				if(!paired)
+					continue;
+
+				const string address = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
+				paired_address_list.push_back(address);
+			} catch(Error e) {
+				text_handler->printDebugMessage("Error: " + e.getMessage());
+				return;
+			}
+		}
+	}
 }
 
 //Create a device list menu on screen.
@@ -501,28 +837,113 @@ void BTHandler::createDeviceListMenu() {
 	try {
 		mgr_proxy->callMethod("GetManagedObjects").onInterface("org.freedesktop.DBus.ObjectManager").storeResultsTo(reply);
 	} catch(Error e) {
-		cout<<e.getMessage()<<endl;
+		text_handler->printDebugMessage(e.getMessage());
 		return;
 	}
 
 	for(auto path: reply) {
 		if(path.first.find("dev_") != string::npos) {
 			auto dev_proxy = createProxy(*connection, BusName("org.bluez"), path.first);
-			const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
+			try {
+				const bool paired = dev_proxy->getProperty("Paired").onInterface("org.bluez.Device1").get<bool>();
 
-			if(!paired)
-				continue;
+				if(!paired)
+					continue;
 
-			const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
-			const string name = dev_proxy->getProperty("Name").onInterface("org.bluez.Device1").get<string>();
-			const string address = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
+				const bool connected = dev_proxy->getProperty("Connected").onInterface("org.bluez.Device1").get<bool>();
+				const string name = dev_proxy->getProperty("Name").onInterface("org.bluez.Device1").get<string>();
+				const string address = dev_proxy->getProperty("Address").onInterface("org.bluez.Device1").get<string>();
 
-			paired_address_list.push_back(address);
-			device_names.push_back(name);
+				paired_address_list.push_back(address);
+				device_names.push_back(name);
+			} catch(Error e) {
+				text_handler->printDebugMessage("Error: " + e.getMessage());
+				return;
+			}
 		}
 	}
 
 	text_handler->createDeviceListMenu(device_names);
+}
+
+//Create a contact menu on screen.
+void BTHandler::createContactListMenu() {
+	if(call_manager_proxy == nullptr)
+		return;
+
+	try {
+		auto phonebook_proxy = createProxy(*connection, BusName("org.bluez.obex"), (*connected_device)->getPath());
+
+		Variant reply;
+		phonebook_proxy->callMethod("List").onInterface("org.bleuz.obex.PhonebookAccess1").storeResultsTo(reply);
+		text_handler->printDebugMessage(reply.peekValueType());
+	} catch(Error e) {
+		text_handler->printDebugMessage(e.getMessage());
+	}
+}
+
+//Dial a number.
+void BTHandler::dialNumber(string number) {
+	if(number.length() <= 0)
+		return;
+
+	if(call_manager_proxy == nullptr)
+		return;
+	
+	try {
+		ObjectPath reply;
+
+		call_manager_proxy->callMethod("Dial").onInterface("org.ofono.VoiceCallManager").withArguments(number, "disabled").storeResultsTo(reply);
+
+		//Reply contains the active call object path.
+	} catch(Error& e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+	}
+}
+
+//Answer an incoming call.
+void BTHandler::startCall() {
+	if(call_proxy == nullptr)
+		return;
+
+	if(parameter_list->call_state != PHONE_STATE_INCOMING)
+		return;
+
+	try {
+		call_proxy->callMethod("Answer").onInterface("org.ofono.VoiceCall").withArguments();
+	} catch(Error& e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+	}
+}
+
+//End a call.
+void BTHandler::endCall() {
+	if(call_proxy == nullptr)
+		return;
+
+	try {
+		call_proxy->callMethod("Hangup").onInterface("org.ofono.VoiceCall").withArguments();
+	} catch(Error& e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+	}
+}
+
+//Send a touch tone.
+void BTHandler::sendTone(const char tone) {
+	if(call_manager_proxy == nullptr)
+		return;
+
+	if(call_proxy == nullptr || parameter_list->call_state != PHONE_STATE_ACTIVE)
+		return;
+
+	string tone_str = "";
+	tone_str += tone;
+
+	try {
+		call_manager_proxy->callMethod("SendTones").onInterface("org.ofono.VoiceCallManager").withArguments(tone_str);
+	} catch(Error e) {
+		text_handler->printDebugMessage("Error: " + e.getMessage());
+	}
 }
 
 //Get the original device path.
@@ -543,6 +964,60 @@ string getDevicePath(string path) {
 		return path;
 
 	return path.substr(0, end);
+}
+
+//Get an uppercase string.
+string getUpperCase(const string str) {
+	string upr_str = str;
+
+	for(int i=0;i<upr_str.length();i+=1)
+		upr_str[i] = toupper(upr_str[i]);
+
+	return upr_str;
+}
+
+//Get Ofono modems.
+vector<string> getModems() {
+	auto reply = popen("dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetModems | grep -i \"/hfp\"", "r");
+	if(!reply)
+		return vector<string>();
+
+	string str_reply = "";
+
+	while(true) {
+		char buffer[1024];
+		if(fgets(buffer, sizeof(buffer), reply) == NULL) {
+			str_reply += buffer;
+			break;
+		}
+		str_reply += buffer;
+	}
+	pclose(reply);
+
+	vector<string> line_list;
+
+	stringstream reply_stream(str_reply);
+	string line = "";
+	while(getline(reply_stream, line, '\n')) {
+		const int index = line.find("/");
+		if(index != string::npos) {
+			line = line.substr(index);
+			int quote_index = -1;
+
+			do {
+				quote_index = line.find("\"");
+
+				if(quote_index == string::npos)
+					break;
+
+				line.replace(quote_index, 1, "");
+			} while(quote_index != string::npos);
+
+			line_list.push_back(line);
+		}
+	}
+
+	return line_list;
 }
 
 //Read command thread function.

@@ -90,9 +90,20 @@ enum translator_menu_index : menu_index_t {
 	MENU_INDEX_IMID_CHARACTER_10,
 	MENU_INDEX_IMID_CHARACTER_12,
 
-	//Secret IMID settings.
+	//General secret settings.
 	MENU_INDEX_SECRET,
-	MENU_INDEX_SECRET_VEHICLE,
+	MENU_INDEX_SECRET_DEBUG,
+
+	//GA-Net Test Mode
+	MENU_INDEX_GANET_TEST,
+	MENU_INDEX_GANET_TEST_OFF,
+	MENU_INDEX_GANET_TEST_RX,
+	MENU_INDEX_GANET_TEST_TX0,
+	MENU_INDEX_GANET_TEST_TX1,
+
+	//Secret IMID settings.
+	MENU_INDEX_SECRET_IMID,
+	MENU_INDEX_SECRET_IMID_VEHICLE,
 
 	//Vehicle setting.
 	MENU_INDEX_VEHICLE,
@@ -114,6 +125,8 @@ static const translator_menu_index MENU_START_INDEX[] = {
 	MENU_INDEX_IMID_SETTINGS,
 	MENU_INDEX_IMID_CHARACTER,
 	MENU_INDEX_SECRET,
+	MENU_INDEX_GANET_TEST,
+	MENU_INDEX_SECRET_IMID,
 	MENU_INDEX_VEHICLE,
 };
 
@@ -165,6 +178,17 @@ static const char* MENUS_ENG[] = {
 	"8",
 	"10",
 	"12",
+
+	//Secret Settings
+	"GA-Net Configuration",
+	"GA-Net Test Mode",
+
+	//GA-Net Test Mode
+	"GA-Net Test Mode",
+	"Off (Normal Operation)",
+	"RX",
+	"TX Bit 0",
+	"TX Bit 1",
 
 	//Secret IMID Settings
 	"IMID Configuration",

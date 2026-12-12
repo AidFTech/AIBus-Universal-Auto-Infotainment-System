@@ -311,7 +311,7 @@ bool SourceHandler::handleAIBus(AIData* ai_d) {
 		
 	} else if(ai_d->l >= 1 && (ai_d->data[0] == 0x3B || ai_d->data[0] == 0x39 || ai_d->data[0] == 0x31)) { //Status message.
 		const uint8_t src = getCurrentSourceID();
-		if(ai_d->sender != src) {
+		if(ai_d->sender != src && !(parameter_list->phone_active && ai_d->sender == ID_PHONE)) {
 			uint8_t function_data[] = {0x40, 0x10, src};
 			AIData function_msg(sizeof(function_data), ID_RADIO, ai_d->sender, function_data);
 			ai_handler->writeAIData(&function_msg);
@@ -879,7 +879,7 @@ bool SourceHandler::handleAIBus(AIData* ai_d) {
 				return true;
 			} else if(ai_d->l >= 3 && ai_d->data[1] == 0x6A) { //Audio menu item selected.
 				const uint8_t item = ai_d->data[2], source_id = this->getCurrentSourceID();
-				if(source_id == ID_RADIO && source_list[current_source].sub_id <= 2) {
+				if(!parameter_list->phone_active && source_id == ID_RADIO && source_list[current_source].sub_id <= 2) {
 					const MenuList radio_menu = getMenu(MENU_INDEX_RADIO_MAIN_MENU, parameter_list->locale);
 					const menu_index_t menu_item = radio_menu.getGlobalIndex(item - 1);
 
@@ -926,6 +926,28 @@ bool SourceHandler::handleAIBus(AIData* ai_d) {
 					
 						if(menu_open == NO_MENU)
 							createStationListMenu();
+						break;
+					}
+				} else if(parameter_list->phone_active) {
+					const MenuList phone_menu = getMenu(MENU_INDEX_RADIO_PHONE_MENU, parameter_list->locale);
+					const menu_index_t menu_item = phone_menu.getGlobalIndex(item - 1);
+
+					switch(menu_item) {
+					case MENU_INDEX_RADIO_PHONE_MENU_PHONE_MENU:
+					{
+						uint8_t phone_menu_data[] = {0x21, 0x0, 0x1};
+						AIData phone_menu_msg(sizeof(phone_menu_data), ID_RADIO, ID_NAV_COMPUTER, phone_menu_data);
+						ai_handler->writeAIData(&phone_menu_msg, parameter_list->computer_connected);
+					}
+						break;
+					case MENU_INDEX_RADIO_PHONE_MENU_END:
+					{
+						uint8_t phone_end_data[] = {0x21, 0x1, 0x2};
+						AIData phone_end_msg(sizeof(phone_end_data), ID_RADIO, ID_PHONE, phone_end_data);
+						ai_handler->writeAIData(&phone_end_msg);
+					}
+						break;
+					default:
 						break;
 					}
 				} else if(source_id != 0 && source_id != ID_RADIO) {

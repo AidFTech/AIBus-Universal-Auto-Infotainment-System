@@ -15,6 +15,7 @@ use protobuf::MessageField;
 
 use crate::aap;
 use crate::context::HeadlightState;
+use crate::context::MAC_ADDR_LEN;
 use crate::mirror::mpv::MpvVideo;
 use crate::aibus::*;
 use crate::mirror::mpv::RdAudio;
@@ -108,8 +109,6 @@ pub struct AapHandler <'a> {
 	ssl_method: *const SSL_METHOD,
 	ssl_context: *mut SSL_CTX,
 
-	compressed_audio: bool,
-
 	had_sdr: bool,
 	first_video: bool,
 
@@ -151,8 +150,6 @@ impl<'a> AapHandler <'a> {
 			ssl: std::ptr::null_mut(),
 			ssl_method: std::ptr::null_mut(),
 			ssl_context: std::ptr::null_mut(),
-
-			compressed_audio: false,
 
 			had_sdr: false,
 			first_video: false,
@@ -1011,6 +1008,66 @@ impl<'a> AapHandler <'a> {
 					}
 				}
 			}
+		} else if chan == ServiceChannels::BluetoothChannel as usize {
+			if msg_type == BluetoothMessageId::BLUETOOTH_MESSAGE_PAIRING_REQUEST as u16 {
+				let mut request = BluetoothPairingRequest::new();
+				match request.merge_from_bytes(msg_data) {
+					Ok(_) => {
+						let addr = request.phone_address();
+						let digits = addr.split(":");
+
+						let mut mac_addr = Vec::new();
+						for d in digits {
+							let byte = match u8::from_str_radix(d, 16) {
+								Ok(b) => b,
+								Err(_) => {
+									continue;
+								}
+							};
+
+							mac_addr.push(byte);
+						}
+
+						let mut already_paired = false;
+
+						if mac_addr.len() == MAC_ADDR_LEN {
+							let mut context;
+							loop {
+								context = match self.context.try_lock() {
+									Ok(context) => context,
+									Err(_) => {
+										continue;
+									}
+								};
+								break;
+							}
+
+							let mut phone_mac = [0; MAC_ADDR_LEN];
+							for i in 0..MAC_ADDR_LEN {
+								phone_mac[i] = mac_addr[i];
+							}
+
+							match context.phone_mac {
+								Some(old_mac) => {
+									if old_mac == phone_mac {
+										already_paired = true;
+									}
+								}
+								None => {}
+							}
+
+							context.phone_mac = Some(phone_mac);
+						}
+
+						let mut response = BluetoothPairingResponse::new();
+						response.set_already_paired(already_paired);
+						response.set_status(MessageStatus::STATUS_SUCCESS);
+
+						self.write_message(true, ServiceChannels::BluetoothChannel as u8, response, BluetoothMessageId::BLUETOOTH_MESSAGE_PAIRING_RESPONSE as u16, Duration::from_millis(5000), true);
+					}
+					Err(_) => {}
+				}
+			}
 		}
 
 		self.clear_data(chan);
@@ -1792,11 +1849,7 @@ impl<'a> AapHandler <'a> {
 		video_sink_wrapper.media_sink_service = MessageField::some(video_sink);
 		response.services.push(video_sink_wrapper);
 
-		let audio_format = if self.compressed_audio {
-			MediaCodecType::MEDIA_CODEC_AUDIO_AAC_LC_ADTS
-		} else {
-			MediaCodecType::MEDIA_CODEC_AUDIO_PCM
-		};
+		let audio_format = MediaCodecType::MEDIA_CODEC_AUDIO_PCM;
 
 		//Main audio:
 		let mut audio_sink = MediaSinkService::new();
@@ -1895,7 +1948,19 @@ impl<'a> AapHandler <'a> {
 		navigation_service_wrapper.navigation_status_service = MessageField::some(navigation_service);
 		response.services.push(navigation_service_wrapper);
 
-		//response.set_make("AidF".to_string());
+		if !context.make.is_empty() {
+			response.set_make(context.make.clone());
+		}
+		if !context.model.is_empty() {
+			response.set_model(context.model.clone());
+		}
+		if !context.year.is_empty() {
+			response.set_year(context.year.clone());
+		}
+		if !context.vin.is_empty() {
+			response.set_vehicle_id(context.vin.clone());
+		}
+	
 		response.set_head_unit_make("AidF".to_string());
 		response.set_head_unit_model("AIA-RPI100".to_string());
 		response.set_can_play_native_media_during_vr(true);
@@ -2123,11 +2188,7 @@ impl<'a> AapHandler <'a> {
 
 			match self.rd_audio.try_lock() {
 				Ok(mut rd_audio) => {
-					if self.compressed_audio {
-						rd_audio.send_compressed_audio(&rd_data);
-					} else {
-						rd_audio.send_audio(&rd_data);
-					}
+					rd_audio.send_audio(&rd_data);
 				}
 				Err(_) => {
 					let mut rd_audio;
@@ -2140,21 +2201,13 @@ impl<'a> AapHandler <'a> {
 						};
 						break;
 					}
-					if self.compressed_audio {
-						rd_audio.send_compressed_audio(&rd_data);
-					} else {
-						rd_audio.send_audio(&rd_data);
-					}
+					rd_audio.send_audio(&rd_data);
 				}
 			}
 		} else if channel == ServiceChannels::Audio1Channel as u8 {
 			match self.nav_audio.try_lock() {
 				Ok(mut nav_audio) => {
-					if self.compressed_audio {
-						nav_audio.send_compressed_audio(&rd_data);
-					} else {
-						nav_audio.send_audio(&rd_data);
-					}
+					nav_audio.send_audio(&rd_data);
 				}
 				Err(_) => {
 					let mut nav_audio;
@@ -2167,11 +2220,7 @@ impl<'a> AapHandler <'a> {
 						};
 						break;
 					}
-					if self.compressed_audio {
-						nav_audio.send_compressed_audio(&rd_data);
-					} else {
-						nav_audio.send_audio(&rd_data);
-					}
+					nav_audio.send_audio(&rd_data);
 				}
 			}
 		}

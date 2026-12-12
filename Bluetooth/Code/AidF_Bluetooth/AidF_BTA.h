@@ -59,7 +59,7 @@ private:
 	BTADevice* connected_device = nullptr;
 	uint8_t pi_mac[MAC_LEN];
 
-	BTHandler bt_handler = BTHandler(&parameter_list, &connected_device, &text_handler, pi_mac);
+	BTHandler bt_handler = BTHandler(&parameter_list, &connected_device, &text_handler, &aibus_handler, pi_mac);
 
 	BTAudioHandler audio_handler = BTAudioHandler(&aibus_handler, &bt_handler, &text_handler, &parameter_list);
 

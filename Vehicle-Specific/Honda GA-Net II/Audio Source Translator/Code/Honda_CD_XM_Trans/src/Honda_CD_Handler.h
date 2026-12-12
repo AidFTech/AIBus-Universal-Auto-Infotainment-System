@@ -62,12 +62,19 @@
 #define SCROLL_TIMER_FULL 3000
 #define FUNCTION_CHANGE_TIMER 2500
 #define SHORT_CHANGE_TIMER 5
+
+#ifdef HW_IEBUS
+#define TEXT_REQUEST_TIMER 1500
+#define MP3_REQUEST_TIMER 4000
+#else
 #define MP3_REQUEST_TIMER 1500
+#endif
 
 #define SPLIT_COUNT 5
 
 #define MENU_SELECT_DISC 0x16
 
+#ifndef HW_IEBUS
 #define IMID_REFRESH_CLEAR (1<<0)
 #define COMMAND_WRITE_IMID_TRACK_MSG (1<<1)
 
@@ -81,6 +88,7 @@
 #define COMMAND_CLEAR_TEXT_ALBUM (1<<2)
 #define COMMAND_CLEAR_TEXT_FOLDER (1<<3)
 #define COMMAND_CLEAR_TEXT_FILE (1<<4)
+#endif
 
 class HondaCDHandler : public HondaSourceHandler {
 public:
@@ -105,9 +113,11 @@ private:
 
 	uint8_t ai_cd_status = 0;
 
+	#ifndef HW_IEBUS
 	uint8_t imid_cmd = 0; //Pending IMID command.
 	uint8_t track_cmd = 0; //Pending track command.
 	uint8_t clear_text_cmd = 0; //Clear text command.
+	#endif
 
 	uint8_t text_mode = TEXT_MODE_BLANK; //Whether or not CD text is present.
 
@@ -132,9 +142,13 @@ private:
 	uint8_t resend_field_cache[RESEND_CACHE_SIZE];
 	Vector<uint8_t> resend_field_cache_vec;
 
+	#ifdef HW_IEBUS
+	elapsedMillis text_request_timer;
+	#else
 	//Timer to send all CD-text info to the IMID if it is connected, to prevent hanging.
 	bool text_timer_enabled = false, text_timer_song = false, text_timer_artist = false, text_timer_album = false, text_timer_folder = false, text_timer_file = false;
 	elapsedMillis text_timer, text_request_timer;
+	#endif
 
 	//Timer to change the IMID screen to single CD to ensure text function.
 	bool function_timer_enabled = false, use_function_timer = true;
@@ -164,6 +178,9 @@ private:
 
 	//Timer to check for second count.
 	elapsedMillis second_timer;
+	#ifdef HW_IEBUS
+	bool second_sent = false;
+	#endif
 
 	HondaIMIDHandler* imid_handler;
 

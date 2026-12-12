@@ -263,7 +263,7 @@ void ClientAIBusHandler::cacheAIData(uint8_t* data, const int l) {
 				check_ok = true;
 				for(auto tx_msg: recent_tx) {
 					if(tx_msg.receiver == s && tx_msg.sender == r) {
-						writeAIData(&tx_msg);
+						resend_tx.push_back(tx_msg);
 						break;
 					}
 				}
@@ -459,6 +459,15 @@ void ClientAIBusHandler::sendAcknowledgement(const uint8_t sender, const uint8_t
 	uint8_t ack_data[] = {0x80};
 	AIData ack_msg(sizeof(ack_data), sender, receiver, ack_data);
 	writeAIData(&ack_msg, false);
+}
+
+//Send all messages in the TX cache.
+void ClientAIBusHandler::flushTx() {
+	for(auto tx: resend_tx) {
+		writeAIData(&tx);
+	}
+
+	resend_tx.clear();
 }
 
 //Set whether to use a staggered acknowledgment.

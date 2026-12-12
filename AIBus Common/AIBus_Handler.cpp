@@ -462,21 +462,25 @@ bool AIBusHandler::writeAIBusToSerial(AIData* ai_d, const bool acknowledge, cons
 		for(int i=0;i<sizeof(ai_group)/sizeof(AIData);i+=1) {
 			ack &= writeAIBusToSerial(&ai_group[i], acknowledge, false);
 			if(!ack && acknowledge) {
+				#ifndef AIBUS_HANDLER_COMPACT
 				if(ack_cache_len <= 0 || !allow_ack_cache)
 					return false;
 				else
 					break;
+				#endif
 				return false;
 			}
 			delay(5);
 		}
 
+		#ifndef AIBUS_HANDLER_COMPACT
 		if(!ack && ack_cache_len > 0 && allow_ack_cache) {
 			for(auto msg: ai_group) {
 				ack_cache_vec.push_back(msg);
 				ack_cache_count_vec.push_back(0);
 			}
 		}
+		#endif
 
 		return ack;
 	}
@@ -577,6 +581,11 @@ void AIBusHandler::sendAcknowledgement(const uint8_t sender, const uint8_t recei
 	ack_msg.data[0] = 0x80;
 
 	writeAIData(&ack_msg, false);
+}
+
+//Return whether the cache is full.
+bool AIBusHandler::getCacheFull() {
+	return(cached_vec.full() || cached_vec.size() >= cached_vec.max_size());
 }
 
 //Send a resend request.

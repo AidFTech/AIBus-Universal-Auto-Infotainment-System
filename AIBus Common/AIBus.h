@@ -34,18 +34,18 @@
 struct AIData {
 	uint8_t* data;
 	uint8_t sender, receiver;
-	uint16_t l;
+	unsigned int l;
 	
 	AIData();
-	AIData(uint16_t newl, const uint8_t sender, const uint8_t receiver);
-	AIData(uint16_t newl, const uint8_t sender, const uint8_t receiver, uint8_t* data);
+	AIData(unsigned int newl, const uint8_t sender, const uint8_t receiver);
+	AIData(unsigned int newl, const uint8_t sender, const uint8_t receiver, uint8_t* data);
 	AIData(const AIData &copy);
 	~AIData();
 	
 	uint8_t& operator[](int i);
 	AIData& operator=(const AIData &copy);
 	
-	void refreshAIData(uint16_t newl, const uint8_t sender, const uint8_t receiver);
+	void refreshAIData(unsigned int newl, const uint8_t sender, const uint8_t receiver);
 	void refreshAIData(AIData newd);
 	void refreshAIData(uint8_t* data);
 	
@@ -53,11 +53,12 @@ struct AIData {
 	void getBytes(uint8_t* b);
 };
 
-bool checkValidity(uint8_t* b, const uint8_t l);
+bool checkValidity(uint8_t* b, const unsigned int l);
 bool checkDestination(AIData* ai_b, uint8_t dest_id);
 
 uint8_t getChecksum(AIData*ai_b);
 
 void bytesToAIData(AIData* ai_b, uint8_t* b);
+void bytesToAIData(AIData* ai_b, uint8_t* b, const int l);
 
 #endif

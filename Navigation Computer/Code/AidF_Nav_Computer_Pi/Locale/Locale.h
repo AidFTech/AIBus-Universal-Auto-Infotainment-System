@@ -41,6 +41,10 @@ enum nav_text_index: unsigned int {
 
 	//Camera Messages
 	LOCALE_STRING_REAR_CAMERA_MESSAGE,
+
+	//Phone Messages
+	LOCALE_STRING_ENTER_NUMBER,
+	LOCALE_STRING_DIAL,
 };
 
 static const char* TEXT_ENG[] {
@@ -79,6 +83,10 @@ static const char* TEXT_ENG[] {
 
 	//Camera Messages
 	"Please Check Surroundings for Safety",
+
+	//Phone Messages
+	"Enter the Number",
+	"Dial",
 };
 
 enum nav_menu_index : menu_index_t {
@@ -130,6 +138,7 @@ enum nav_menu_index : menu_index_t {
 
 	//Secret settings menu.
 	MENU_INDEX_SETTINGS_SECRET,
+	MENU_INDEX_SETTINGS_SECRET_DEBUG,
 
 	//Display settings menu.
 	MENU_INDEX_SETTINGS_DISPLAY,
@@ -244,6 +253,7 @@ static const char* MENUS_ENG[] = {
 
 	//Secret settings menu.
 	"Factory/Dev Settings",
+	"Debug Mode",
 
 	//Display settings menu.
 	"Display Settings",

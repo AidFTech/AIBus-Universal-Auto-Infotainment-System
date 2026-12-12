@@ -1,5 +1,4 @@
 #include "Text_Box.h"
-#include <SDL2/SDL_ttf.h>
 
 TextBox::TextBox(SDL_Renderer* renderer,
 				const int16_t x,
@@ -27,7 +26,7 @@ TextBox::TextBox(SDL_Renderer* renderer,
 }
 
 TextBox::~TextBox() {
-	if(this->texture != NULL)
+	if(this->texture != NULL && this->texture != nullptr)
 		SDL_DestroyTexture(this->texture);
 }
 
@@ -98,8 +97,15 @@ void TextBox::renderText() {
 		return;
 	
 	SDL_Surface* text_surface = TTF_RenderUTF8_Solid(AidF_Font, text.c_str(), getSDLColor(*color));
-	if(text_surface == nullptr || text_surface == NULL)
+	if(text_surface == nullptr || text_surface == NULL) {
+		TTF_CloseFont(AidF_Font);
 		return;
+	}
+
+	if(texture != NULL && texture != nullptr) {
+		SDL_DestroyTexture(texture);
+		texture = NULL;
+	}
 
 	this->texture = SDL_CreateTextureFromSurface(renderer, text_surface);
 	this->text_w = text_surface->w;
@@ -107,9 +113,23 @@ void TextBox::renderText() {
 
 	while(this->text_w > this->w) {
 		text.pop_back();
+
+		if(text_surface != nullptr && text_surface != NULL) {
+			SDL_FreeSurface(text_surface);
+			text_surface = NULL;
+		}
+
 		text_surface = TTF_RenderUTF8_Solid(AidF_Font, (text).c_str(), getSDLColor(*color));
-		if(text_surface == nullptr || text_surface == NULL)
+		if(text_surface == nullptr || text_surface == NULL) {
+			TTF_CloseFont(AidF_Font);
 			return;
+		}
+
+		if(texture != NULL && texture != nullptr) {
+			SDL_DestroyTexture(texture);
+			texture = NULL;
+		}
+
 		this->texture = SDL_CreateTextureFromSurface(renderer, text_surface);
 		this->text_w = text_surface->w;
 		this->text_h = text_surface->h;

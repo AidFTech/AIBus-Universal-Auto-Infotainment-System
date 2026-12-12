@@ -105,6 +105,25 @@ void TextHandler::createDeviceListMenu(vector<string> device_names) {
 	parameters->current_menu = BTA_MENU_DEVICES;
 }
 
+//Create the touch tone menu.
+void TextHandler::createTouchToneMenu() {
+	const MenuList touch_tone_menu = getMenu(MENU_INDEX_MAIN_IN_CALL, parameters->locale);
+
+	this->createMenu(false, 12, 3, false, touch_tone_menu.getLocalEntry(MENU_INDEX_MAIN_IN_CALL_TOUCH_TONES));
+
+	for(int i=0;i<12;i+=1) {
+		if(i < 10)
+			this->appendMenu(i, to_string(i));
+		else if(i == 10)
+			this->appendMenu(i, "*");
+		else if(i == 11)
+			this->appendMenu(i, "##  ");
+	}
+
+	displayMenu(1);
+	parameters->current_menu = BTA_MENU_TOUCH_TONES;
+}
+
 //Create a new menu.
 void TextHandler::createMenu(const bool audio, const uint8_t count, const uint8_t rows, const bool loop, string title) {
 	uint8_t start_menu_data[title.length() + 12];
@@ -161,3 +180,15 @@ void TextHandler::displayMenu(const uint8_t selected) {
 
 	aibus_handler->writeAIData(&display_menu_msg);
 }
+
+#ifdef TEXT_DEBUG
+void TextHandler::printDebugMessage(const string msg) {
+	AIData debug_msg(msg.length() + 2, ID_PHONE, 0xFF);
+	debug_msg[0] = 0xA1;
+	debug_msg[1] = 0xFF;
+	for(int i=0;i<msg.length();i+=1)
+		debug_msg[i+2] = uint8_t(msg[i]);
+
+	aibus_handler->writeAIData(&debug_msg, false);
+}
+#endif

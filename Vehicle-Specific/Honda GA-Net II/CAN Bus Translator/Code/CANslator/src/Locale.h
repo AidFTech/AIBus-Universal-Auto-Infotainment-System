@@ -23,6 +23,27 @@ enum canslator_menu_index : menu_index_t {
 	MENU_INDEX_SETTINGS_LIGHTING_PARKING_LIGHTS,
 	MENU_INDEX_SETTINGS_LIGHTING_AUTO_SENSITIVITY,
 
+	//Door menu.
+	MENU_INDEX_SETTINGS_DOORS,
+	MENU_INDEX_SETTINGS_DOORS_AUTO_LOCK,
+	MENU_INDEX_SETTINGS_DOORS_LOCK_MODE,
+	MENU_INDEX_SETTINGS_DOORS_AUTO_UNLOCK,
+	MENU_INDEX_SETTINGS_DOORS_KEYLESS_ACK,
+	MENU_INDEX_SETTINGS_DOORS_SECURITY_RELOCK,
+
+	//Interior light dimming time menu.
+	MENU_INDEX_SETTINGS_INTERIOR_TIME,
+	MENU_INDEX_SETTINGS_INTERIOR_TIME_60SEC,
+	MENU_INDEX_SETTINGS_INTERIOR_TIME_30SEC,
+	MENU_INDEX_SETTINGS_INTERIOR_TIME_15SEC,
+
+	//Headlight auto off timer menu.
+	MENU_INDEX_SETTINGS_AUTO_OFF_TIMER,
+	MENU_INDEX_SETTINGS_AUTO_OFF_TIMER_60SEC,
+	MENU_INDEX_SETTINGS_AUTO_OFF_TIMER_30SEC,
+	MENU_INDEX_SETTINGS_AUTO_OFF_TIMER_15SEC,
+	MENU_INDEX_SETTINGS_AUTO_OFF_TIMER_OFF,
+
 	//Auto light sensitivity menu.
 	MENU_INDEX_SETTINGS_AUTO_SENSITIVITY,
 	MENU_INDEX_SETTINGS_AUTO_SENSITIVITY_MIN,
@@ -30,6 +51,30 @@ enum canslator_menu_index : menu_index_t {
 	MENU_INDEX_SETTINGS_AUTO_SENSITIVITY_MED,
 	MENU_INDEX_SETTINGS_AUTO_SENSITIVITY_HIGH,
 	MENU_INDEX_SETTINGS_AUTO_SENSITIVITY_MAX,
+
+	//Auto door lock menu.
+	MENU_INDEX_SETTINGS_AUTO_DOOR_LOCK,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_LOCK_OFF,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_LOCK_SPEED,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_LOCK_PARK,
+
+	//Door lock mode menu.
+	MENU_INDEX_SETTINGS_DOOR_LOCK_MODE,
+	MENU_INDEX_SETTINGS_DOOR_LOCK_MODE_DRIVER,
+	MENU_INDEX_SETTINGS_DOOR_LOCK_MODE_ALL,
+
+	//Auto door unlock menu.
+	MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK_OFF,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK_DRIVER,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK_PARK,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK_IGNITION,
+
+	//Security relock timer menu.
+	MENU_INDEX_SETTINGS_RELOCK,
+	MENU_INDEX_SETTINGS_RELOCK_90SEC,
+	MENU_INDEX_SETTINGS_RELOCK_60SEC,
+	MENU_INDEX_SETTINGS_RELOCK_30SEC,
 
 	//Comfort/Convenience menu.
 	MENU_INDEX_SETTINGS_COMFORT_CONVENIENCE,
@@ -58,17 +103,55 @@ enum canslator_menu_index : menu_index_t {
 	MENU_INDEX_SECRET_MAIN_OUTSIDE_TEMP_DISPLAY,
 	MENU_INDEX_SECRET_MAIN_ADDITIONAL_OPTIONS,
 
+	//Trim options menu.
+	MENU_INDEX_TRIM_OPTIONS,
+	MENU_INDEX_TRIM_OPTIONS_NORMAL,
+	MENU_INDEX_TRIM_OPTIONS_HYBRID,
+	MENU_INDEX_TRIM_OPTIONS_SI,
+	MENU_INDEX_TRIM_OPTIONS_NATURAL_GAS,
+	MENU_INDEX_TRIM_OPTIONS_PUSHBUTTON,
+	MENU_INDEX_TRIM_OPTIONS_LWC,
+	MENU_INDEX_TRIM_OPTIONS_BACKUP_CAMERA,
+
+	//Transmission options menu.
+	MENU_INDEX_TRANSMISSION_OPTIONS,
+	MENU_INDEX_TRANSMISSION_OPTIONS_5AT,
+	MENU_INDEX_TRANSMISSION_OPTIONS_CVT,
+	MENU_INDEX_TRANSMISSION_OPTIONS_HYBRID_CVT,
+	MENU_INDEX_TRANSMISSION_OPTIONS_HYBRID_DD,
+	MENU_INDEX_TRANSMISSION_OPTIONS_5MT,
+	MENU_INDEX_TRANSMISSION_OPTIONS_6MT,
+
+	//Additional options menu.
+	MENU_INDEX_ADDITIONAL_OPTIONS,
+	MENU_INDEX_ADDITIONAL_OPTIONS_DRL,
+	MENU_INDEX_ADDITIONAL_OPTIONS_DRL_OFF,
+	MENU_INDEX_ADDITIONAL_OPTIONS_DRL_WINK,
+	MENU_INDEX_ADDITIONAL_OPTIONS_DRL_FULL,
+	MENU_INDEX_ADDITIONAL_OPTIONS_PARKING_DRL,
+	MENU_INDEX_ADDITIONAL_OPTIONS_AMBIENT_LIGHTING,
+
 	MENU_INDEX_LEN
 };
 
 static const canslator_menu_index MENU_START_INDEX[] = {
 	MENU_INDEX_SETTINGS_MAIN,
 	MENU_INDEX_SETTINGS_LIGHTING,
+	MENU_INDEX_SETTINGS_DOORS,
+	MENU_INDEX_SETTINGS_INTERIOR_TIME,
+	MENU_INDEX_SETTINGS_AUTO_OFF_TIMER,
 	MENU_INDEX_SETTINGS_AUTO_SENSITIVITY,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_LOCK,
+	MENU_INDEX_SETTINGS_DOOR_LOCK_MODE,
+	MENU_INDEX_SETTINGS_AUTO_DOOR_UNLOCK,
+	MENU_INDEX_SETTINGS_RELOCK,
 	MENU_INDEX_SETTINGS_COMFORT_CONVENIENCE,
 	MENU_INDEX_SETTINGS_HEADLIGHT,
 	MENU_INDEX_SETTINGS_AMBIENT_LIGHTING,
 	MENU_INDEX_SECRET_MAIN,
+	MENU_INDEX_TRIM_OPTIONS,
+	MENU_INDEX_TRANSMISSION_OPTIONS,
+	MENU_INDEX_ADDITIONAL_OPTIONS,
 
 	MENU_INDEX_LEN
 };
@@ -91,6 +174,27 @@ static const char* MENUS_ENG[] = {
 	"Parking Lights",
 	"Auto Light Sensitivity",
 
+	//Door menu.
+	"Doors",
+	"Auto Door Lock",
+	"Remote Unlock Mode",
+	"Auto Door Unlock",
+	"Acknowledgment",
+	"Security Relock Timer",
+
+	//Interior light dimming time menu.
+	"Interior Light Dimming Time",
+	"60 seconds",
+	"30 seconds",
+	"15 seconds",
+
+	//Headlight auto off timer menu.
+	"Headlight Auto Off Timer",
+	"60 seconds",
+	"30 seconds",
+	"15 seconds",
+	"With Ignition Off",
+
 	//Auto light sensitivity menu.
 	"Auto Light Sensitivity",
 	"Minimum",
@@ -98,6 +202,30 @@ static const char* MENUS_ENG[] = {
 	"Medium",
 	"High",
 	"Maximum",
+
+	//Auto door lock menu.
+	"Auto Door Lock",
+	"Off",
+	"With Vehicle Speed",
+	"With Shift from Park", //TODO: Manual cars shouldn't have this option.
+
+	//Door lock mode menu.
+	"Door Lock Mode",
+	"Driver Door",
+	"All Doors",
+
+	//Auto door unlock menu.
+	"Auto Door Unlock",
+	"Off",
+	"With Driver's Door",
+	"With Shift to Park",
+	"With Ignition Off",
+
+	//Security relock menu.
+	"Security Relock Timer",
+	"90 seconds",
+	"60 seconds",
+	"30 seconds",
 
 	//Comfort/Convenience menu.
 	"Comfort/Convenience",
@@ -125,6 +253,34 @@ static const char* MENUS_ENG[] = {
 	"Transmission",
 	"Outside Temp Display",
 	"Additional Options",
+
+	//Trim menu.
+	"Trim",
+	"Normal",
+	"Hybrid",
+	"Si",
+	"Natural Gas",
+	"Has Pushbutton Ignition",
+	"Has LaneWatch",
+	"Factory Backup Camera",
+
+	//Transmission menu.
+	"Transmission",
+	"5-Speed Automatic",
+	"CVT",
+	"CVT (hybrid)",
+	"S-P Hybrid Direct Drive",
+	"5-Speed Manual",
+	"6-Speed Manual",
+
+	//Additional option menu.
+	"Additional Options",
+	"DRLs",
+	"Use Factory DRLs",
+	"External DRLs Wink",
+	"External DRLs Full",
+	"Use DRLs as Parking Lights",
+	"Has Ambient Lighting",
 
 };
 

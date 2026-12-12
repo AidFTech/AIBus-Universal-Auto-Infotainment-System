@@ -21,6 +21,11 @@ enum radio_menu_index : menu_index_t {
 	MENU_INDEX_RADIO_MAIN_MENU_SCAN,
 	MENU_INDEX_RADIO_MAIN_MENU_STATION_LIST,
 
+	//Radio phone menu.
+	MENU_INDEX_RADIO_PHONE_MENU,
+	MENU_INDEX_RADIO_PHONE_MENU_PHONE_MENU,
+	MENU_INDEX_RADIO_PHONE_MENU_END,
+
 	//Source menu:
 	MENU_INDEX_SOURCES,
 	MENU_INDEX_SOURCES_ITEM,
@@ -126,6 +131,7 @@ enum radio_menu_index : menu_index_t {
 
 static const radio_menu_index MENU_START_INDEX[] = {
 	MENU_INDEX_RADIO_MAIN_MENU,
+	MENU_INDEX_RADIO_PHONE_MENU,
 	MENU_INDEX_SOURCES,
 	MENU_INDEX_TONE,
 	MENU_INDEX_SVC,
@@ -152,6 +158,11 @@ static const char* MENUS_ENG[] = {
 	"Presets",
 	"Scan",
 	"Station List",
+
+	//Phone menu:
+	"In Call",
+	"Phone Menu",
+	"End",
 
 	//Source menu:
 	"Source",

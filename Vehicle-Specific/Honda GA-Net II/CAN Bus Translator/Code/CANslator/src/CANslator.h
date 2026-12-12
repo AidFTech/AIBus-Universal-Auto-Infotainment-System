@@ -60,7 +60,7 @@
 #define CAN_RESET 17
 #endif
 
-#define PARAM_TIMER 750
+#define PARAM_TIMER 250
 #define BATTERY_TIMER 1200
 
 #define WASHER_FLUID_TIMER 5000
@@ -84,6 +84,10 @@
 #define LWCSerial Serial1
 #define GPSSerial Serial2
 
+inline void wakeup() {
+	digitalWrite(POWER_ON, HIGH);
+}
+
 class CANslator {
 public:
 	CANslator();
@@ -94,7 +98,7 @@ private:
 	EnAIBusHandler ai_handler = EnAIBusHandler(&AISerial, AI_RX, 4, 64);
 	ParameterList parameters;
 
-	BCAN_Handler bcan_handler = BCAN_Handler(&ai_handler, &parameters, BCAN_CS, BCAN_IMID_CS, BCAN_RLS_CS, FCAN_CS);
+	BCAN_Handler bcan_handler = BCAN_Handler(&ai_handler, &parameters, wakeup, BCAN_CS, BCAN_IMID_CS, BCAN_RLS_CS, FCAN_CS, CAN_RESET);
 
 	AuxLightController aux_light_controller = AuxLightController(AUX_LIGHT_CS, 0);
 	MCP4251 int_light_controller = MCP4251(INT_LIGHT_CS, 100000, 0, 100000, 0);

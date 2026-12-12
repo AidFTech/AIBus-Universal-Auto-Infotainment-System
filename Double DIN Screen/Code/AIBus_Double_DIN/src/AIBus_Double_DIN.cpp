@@ -143,6 +143,11 @@ void AIBusDoubleDIN::loop() {
 				if(msg.sender == ID_NAV_SCREEN)
 					continue;
 
+				if(!parameters.allow_open) {
+					init_timer = 0;
+					init_timer_enabled = true;
+				}
+
 				if(msg.sender == ID_RADIO && !parameters.radio_connected)
 					parameters.radio_connected = true;
 				
@@ -370,6 +375,14 @@ void AIBusDoubleDIN::loop() {
 			parameters.source_dest = parameters.all_dest;
 		else
 			parameters.source_dest = ID_NAV_COMPUTER;
+	}
+
+	if(init_timer_enabled && init_timer > 500) {
+		init_timer_enabled = false;
+
+		uint8_t init_data[] = {0x4A, 0x1F};
+		AIData init_msg(sizeof(init_data), ID_NAV_SCREEN, ID_CANSLATOR, init_data);
+		ai_handler.writeAIData(&init_msg, false);
 	}
 }
 

@@ -86,6 +86,7 @@ struct AttributeList {
 	unsigned long* timer = nullptr;
 
 	SerialAIBusHandler* aibus_handler;
+	bool debug = false;
 };
 
 #endif

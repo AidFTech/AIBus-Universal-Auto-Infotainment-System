@@ -146,8 +146,15 @@ VehicleInfoWindow::~VehicleInfoWindow() {
 void VehicleInfoWindow::refreshWindow() {
 	this->title_box.renderText();
 	
-	if(this->silhouette_texture != NULL)
+	if(this->silhouette_texture != NULL) {
 		SDL_DestroyTexture(this->silhouette_texture);
+		this->silhouette_texture = NULL;
+	}
+
+	if(this->silhouette_outline_texture != NULL) {
+		SDL_DestroyTexture(this->silhouette_outline_texture);
+		this->silhouette_outline_texture = NULL;
+	}
 	
 	uint8_t silhouette_data[sizeof(image_data_Silhouette)];
 	for(int i=0;i<sizeof(image_data_Silhouette);i+=1)
@@ -160,18 +167,20 @@ void VehicleInfoWindow::refreshWindow() {
 	this->silhouette_texture = SDL_CreateTextureFromSurface(renderer, silhouette_surface);
 	SDL_SetTextureBlendMode(this->silhouette_texture, SDL_BLENDMODE_BLEND);
 
+	SDL_FreeSurface(silhouette_surface);
+
 	uint8_t silhouette_outline_data[sizeof(image_data_Silhouette_Outline)];
 	for(int i=0;i<sizeof(image_data_Silhouette_Outline);i+=1)
 		silhouette_outline_data[i] = image_data_Silhouette_Outline[i];
 
-	silhouette_surface = SDL_CreateRGBSurfaceWithFormatFrom(silhouette_outline_data, 600, 240, 1, 607/8, SDL_PIXELFORMAT_INDEX1MSB);
+	SDL_Surface* silhouette_outline_surface = SDL_CreateRGBSurfaceWithFormatFrom(silhouette_outline_data, 600, 240, 1, 607/8, SDL_PIXELFORMAT_INDEX1MSB);
 	SDL_Color outline_colors[] = {{0,0,0,0}, getSDLColor(attribute_list->color_profile->outline)};
-	SDL_SetPaletteColors(silhouette_surface->format->palette, outline_colors, 0, 2);
+	SDL_SetPaletteColors(silhouette_outline_surface->format->palette, outline_colors, 0, 2);
 
-	this->silhouette_outline_texture = SDL_CreateTextureFromSurface(renderer, silhouette_surface);
+	this->silhouette_outline_texture = SDL_CreateTextureFromSurface(renderer, silhouette_outline_surface);
 	SDL_SetTextureBlendMode(this->silhouette_outline_texture, SDL_BLENDMODE_BLEND);
 
-	SDL_FreeSurface(silhouette_surface);
+	SDL_FreeSurface(silhouette_outline_surface);
 
 	text_charge->renderText();
 	text_assist->renderText();
@@ -410,10 +419,12 @@ void VehicleInfoWindow::drawWindow() {
 				PowerFlowArrow arrow_charge(renderer, w/2 - CHARGE_ASSIST_W/2, silhouette_start_y + 250, CHARGE_ASSIST_W/2, CHARGE_ASSIST_H);
 				PowerFlowArrow arrow_assist(renderer, w/2, silhouette_start_y + 250, CHARGE_ASSIST_W/2, CHARGE_ASSIST_H);
 				if(info_parameters->charge_assist_pos > 0x7F) { //Assist.
+					const int pos = (int(info_parameters->charge_assist_pos)-0x7F)*2;
 					arrow_charge.drawOutline(dimmed_button, outline_color);
-					arrow_assist.drawPartialFilled(COLOR_EV1, COLOR_EV2, outline_color, dimmed_button, frame, ARROW_DIR_RIGHT, uint8_t((int(info_parameters->charge_assist_pos)-0x7F)*2), false);
+					arrow_assist.drawPartialFilled(COLOR_EV1, COLOR_EV2, outline_color, dimmed_button, frame, ARROW_DIR_RIGHT, pos <= 0xFF ? uint8_t(pos) : 0xFF, false);
 				} else if(info_parameters->charge_assist_pos < 0x7F) { //Charge.
-					arrow_charge.drawPartialFilled(hybrid_status.data.regen_to_bat ? COLOR_REG1 : COLOR_EV1, hybrid_status.data.regen_to_bat ? COLOR_REG2 : COLOR_EV2, outline_color, dimmed_button, frame, ARROW_DIR_LEFT, uint8_t((0x7F-int(info_parameters->charge_assist_pos))*2), false);
+					const int pos = (0x7F-int(info_parameters->charge_assist_pos))*2;
+					arrow_charge.drawPartialFilled(hybrid_status.data.regen_to_bat ? COLOR_REG1 : COLOR_EV1, hybrid_status.data.regen_to_bat ? COLOR_REG2 : COLOR_EV2, outline_color, dimmed_button, frame, ARROW_DIR_LEFT, pos >= 0 ? uint8_t(pos) : 0, false);
 					arrow_assist.drawOutline(dimmed_button, outline_color);
 				} else {
 					arrow_charge.drawOutline(dimmed_button, outline_color);

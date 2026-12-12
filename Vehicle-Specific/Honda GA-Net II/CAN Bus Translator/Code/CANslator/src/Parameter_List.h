@@ -10,6 +10,7 @@ enum transmission_t : uint8_t {
 	TRANS_5AT,
 	TRANS_COMMON_CVT,
 	TRANS_HYBRID_CVT,
+	TRANS_HYBRID_DD,
 	TRANS_5MT,
 	TRANS_6MT,
 };
@@ -42,9 +43,11 @@ enum ambient_state_t : uint8_t {
 
 struct ParameterList {
 	//Common parameters.
-	bool power_on = false; //True if power is on.
+	bool power_on = true; //True if power is on.
 	bool washer_fluid_low = false; //Washer fluid low active.
 	bool display_miles = false; //True if miles are displayed.
+
+	uint16_t screen_w = 800, screen_h = 480;
 
 	bool left_drl_on = false, right_drl_on = false; //True if DRLs are/should be on.
 	ambient_state_t ambient_state = AMBIENT_LIGHTS_OFF;
@@ -75,8 +78,8 @@ struct ParameterList {
 	bool ambient_light_enable_door = true, ambient_light_enable_int = true;
 
 	//Hidden settings:
-	special_trim_t special_trim: 3;
-	transmission_t transmission: 2;
+	special_trim_t special_trim: 2;
+	transmission_t transmission: 3;
 	drl_setting_t drl_setting: 2;
 	bool parking_light_drl : 1; //True if DRLs should be on as parking lights.
 	bool pushbutton: 1; //True if the car has pushbutton start.

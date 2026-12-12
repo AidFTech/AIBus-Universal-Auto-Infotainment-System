@@ -26,6 +26,10 @@
 #define IMID_CHANGE_TIMER_LOCAL 200
 #define FREQUENCY_CHANGE_TIMER 400
 
+#ifdef HW_IEBUS
+#define CD_TEXT_TIMER 500
+#endif
+
 #define TEXT_MODE_BLANK 0 //No CD text.
 #define TEXT_MODE_WITH_TEXT 1 //CD text present.
 #define TEXT_MODE_MP3 2 //MP3 ID3 text present.
@@ -66,6 +70,11 @@ public:
 	bool writeIMIDCDCTrackMessage(const uint8_t disc, const uint8_t track, const uint8_t track_count, const uint16_t time, const uint8_t state1, const uint8_t state2);
 	bool writeIMIDCDCTextMessage(const uint8_t position, String text);
 	bool clearIMIDCDText();
+
+	#ifdef HW_IEBUS
+	void resetCDTextTimer();
+	bool getCDTextTimerInRange();
+	#endif
 
 	uint16_t getMode();
 
@@ -109,6 +118,20 @@ private:
 	//XM parameters:
 	bool xm2 = false;
 
+	//Phone parameters:
+	uint8_t bars: 4, bat: 4;
+	uint16_t phone_timer = 0;
+	String phone_number = "", contact_name = "";
+
+	bool contact_timer_enable = false;
+	elapsedMillis contact_timer;
+
+	#ifdef HW_IEBUS
+	elapsedMillis last_cd_text_timer = CD_TEXT_TIMER;
+	IE_Message cd_text_cache[10];
+	Vector<IE_Message> cd_text_cache_vec;
+	#endif
+
 	void sendSourceRequest(const uint8_t source);
 	bool setIMIDSource(const uint8_t source, const uint8_t subsource, const bool force_set);
 	bool getTuningMessage(uint8_t* frequency_bytes, uint8_t* subsource_byte, uint8_t* stereo_byte, uint8_t* hd_byte);
@@ -121,6 +144,10 @@ private:
 	bool setBTModeNotConnected();
 	bool setBTTimer(const long time);
 	bool setBTText(const uint8_t field, String text);
+
+	bool setPhoneTimer(const uint8_t state);
+	bool setPhoneNumberAndName(const String number, String contact_name);
+	uint8_t getHondaState(const phone_state_t state);
 
 	void writeScreenLayoutMessage(const uint8_t receiver);
 
